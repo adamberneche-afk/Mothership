@@ -5929,5 +5929,13 @@
     "mode": "debug",
     "owner": "adamberneche-afk",
     "repo": "Mothership"
+  },
+  {
+    "tenantId": "default",
+    "timestamp": "2026-12-08T00:28:33.867Z",
+    "eventType": "review_run",
+    "mode": "debug",
+    "owner": "adamberneche-afk",
+    "repo": "thinkos-server"
   }
 ]
