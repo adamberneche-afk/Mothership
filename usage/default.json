@@ -7417,5 +7417,13 @@
     "mode": "hunt",
     "owner": "adamberneche-afk",
     "repo": "kos"
+  },
+  {
+    "tenantId": "default",
+    "timestamp": "2026-12-16T13:04:03.910Z",
+    "eventType": "review_run",
+    "mode": "hunt",
+    "owner": "adamberneche-afk",
+    "repo": "argoloth"
   }
 ]
