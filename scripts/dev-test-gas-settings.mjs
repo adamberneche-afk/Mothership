@@ -2,7 +2,7 @@
 // page and its save path. Fakes PropertiesService (with real setProperties
 // recording, unlike dev-test-gas-code.mjs's read-only fake, since this file
 // is the one place gas/*.js actually writes config) and HtmlService, then
-// drives renderSettingsPage()/saveSettings() exactly as Code.js's doGet
+// drives renderSettingsPage_()/saveSettings() exactly as Code.js's doGet
 // would.
 //
 // Usage: node scripts/dev-test-gas-settings.mjs
@@ -74,21 +74,21 @@ function loadSettingsWithFakes(props, urlFetchResponses) {
 }
 
 function testNoTokenBootstrapped() {
-  console.log('renderSettingsPage says the token needs bootstrapping when ADMIN_SETTINGS_TOKEN is unset');
+  console.log('renderSettingsPage_ says the token needs bootstrapping when ADMIN_SETTINGS_TOKEN is unset');
   const { context } = loadSettingsWithFakes({});
-  const output = context.renderSettingsPage('anything');
+  const output = context.renderSettingsPage_('anything');
   check('mentions setting it up via Script Properties', /not yet enabled/i.test(output._html));
   check('does not render a form', !/<form/i.test(output._html));
 }
 
 function testWrongTokenIsGenericNotFound() {
-  console.log('renderSettingsPage returns a generic not-found page on a wrong token, without leaking any config');
+  console.log('renderSettingsPage_ returns a generic not-found page on a wrong token, without leaking any config');
   const { context } = loadSettingsWithFakes({
     ADMIN_SETTINGS_TOKEN: 'real-secret-token',
     GLOBAL_GITHUB_TOKEN: 'ghp_abcd1234efgh5678',
     AI_API_KEY: 'sk-supersecretvalue'
   });
-  const output = context.renderSettingsPage('wrong-token');
+  const output = context.renderSettingsPage_('wrong-token');
   check('generic not-found response', /not found/i.test(output._html));
   check('does not leak the real GLOBAL_GITHUB_TOKEN', !output._html.includes('ghp_abcd1234efgh5678'));
   check('does not leak the real AI_API_KEY', !output._html.includes('sk-supersecretvalue'));
@@ -96,7 +96,7 @@ function testWrongTokenIsGenericNotFound() {
 }
 
 function testCorrectTokenRendersMaskedForm() {
-  console.log('renderSettingsPage with the correct token renders the form with secrets masked, never in full');
+  console.log('renderSettingsPage_ with the correct token renders the form with secrets masked, never in full');
   const { context } = loadSettingsWithFakes({
     ADMIN_SETTINGS_TOKEN: 'real-secret-token',
     GLOBAL_GITHUB_TOKEN: 'ghp_abcd1234efgh5678',
@@ -104,7 +104,7 @@ function testCorrectTokenRendersMaskedForm() {
     AI_MODEL: 'gpt-4o-mini',
     HUB_GITHUB_OWNER: 'adamberneche-afk'
   });
-  const output = context.renderSettingsPage('real-secret-token');
+  const output = context.renderSettingsPage_('real-secret-token');
   check('renders the form', /<form/i.test(output._html));
   check('masked GLOBAL_GITHUB_TOKEN placeholder present (first 4 + last 4)', output._html.includes('ghp_') && output._html.includes('5678'));
   check('raw GLOBAL_GITHUB_TOKEN never appears in full', !output._html.includes('ghp_abcd1234efgh5678'));
@@ -152,7 +152,7 @@ function testSaveSettingsUpdatesOnlyPopulatedAllowlistedFields() {
 function testFormRendersStatusSpansAndAutoCheckCall() {
   console.log('the rendered form includes the two live-check status spans and calls checkConfig on load');
   const { context } = loadSettingsWithFakes({ ADMIN_SETTINGS_TOKEN: 'real-secret-token' });
-  const output = context.renderSettingsPage('real-secret-token');
+  const output = context.renderSettingsPage_('real-secret-token');
   check('has a github-check-status span', /id="github-check-status"/.test(output._html));
   check('has an ai-check-status span', /id="ai-check-status"/.test(output._html));
   check('status spans start as "checking…"', /checking…/.test(output._html));

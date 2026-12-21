@@ -7,12 +7,12 @@
 //
 // Same async split as gas/autonomous_agent.js, and for the identical
 // reason - see review_queue.js's header comment for the full mechanics.
-// runRecursiveLearning() below gathers context and enqueues one
+// runRecursiveLearning_() below gathers context and enqueues one
 // LearningQueue row per tenant (plus one for the shared pool, when it has
 // enough opted-in spokes to clear its own evidence bar) instead of calling
 // an AI endpoint inline; finalizeLearningResult_() is the rest of the
 // original logic (validation, dry-run, PR opening), run by
-// harvestLearningResults() once a human-built Workspace Flow has answered.
+// harvestLearningResults_() once a human-built Workspace Flow has answered.
 
 const RECENT_DECISIONS_PER_SPOKE = 10;
 
@@ -430,7 +430,7 @@ function finalizeSharedPoolLearning_({ rawContent, labelToSpoke }, { hubGithub, 
 }
 
 // finalizeLearningResult_ - dispatches a harvested LearningQueue row to the
-// right finalizer by Kind. Called by harvestLearningResults() (review_queue.js).
+// right finalizer by Kind. Called by harvestLearningResults_() (review_queue.js).
 function finalizeLearningResult_({ kind, tenantId, rawContent, contextJson }, deps) {
   if (kind === 'shared_pool') {
     const labelToSpoke = contextJson ? JSON.parse(contextJson) : {};
@@ -447,7 +447,7 @@ function finalizeLearningResult_({ kind, tenantId, rawContent, contextJson }, de
 // header comment for why. `githubFactory(token)` replaces a single
 // injected `github` client - see gas/autonomous_agent.js's identical
 // header comment for the full rationale.
-function runRecursiveLearning(reqBody, {
+function runRecursiveLearning_(reqBody, {
   githubFactory,
   hubGithub,
   base64Encode,
@@ -482,7 +482,7 @@ function runRecursiveLearning(reqBody, {
   // No direct AI call here (see review_queue.js's header comment for why).
   // Build each prompt exactly as before, then queue it for a human-built
   // Workspace Studio Flow's own native inference step to answer -
-  // finalizeLearningResult_() (called by harvestLearningResults()) does the
+  // finalizeLearningResult_() (called by harvestLearningResults_()) does the
   // rest once a real answer exists.
   const sheet = learningQueueSheet || (() => {
     const ss = openQueueSpreadsheet_(config);
@@ -521,7 +521,7 @@ function runRecursiveLearning(reqBody, {
 
     const promptText = buildTenantLearningPrompt_({ tenantId, tenantSpokes, github, base64Decode, universalLessons, globalNorthStar });
     enqueueLearningRow_(sheet, { kind: 'tenant', tenantId, promptText });
-    results.push({ tenantId, status: 'Queued', reason: 'Queued for native Workspace inference; harvestLearningResults() opens the proposal PR once a Flow has answered', dryRun });
+    results.push({ tenantId, status: 'Queued', reason: 'Queued for native Workspace inference; harvestLearningResults_() opens the proposal PR once a Flow has answered', dryRun });
   }
 
   // Additional, separate pass: repos that opted in (spoke.shareLearnings)
@@ -543,7 +543,7 @@ function runRecursiveLearning(reqBody, {
       sharedPoolSpokes, tenants, githubFactory, base64Decode, config, universalLessons, globalNorthStar
     });
     enqueueLearningRow_(sheet, { kind: 'shared_pool', tenantId: 'shared_pool', promptText: sharedPromptText, contextJson: JSON.stringify(labelToSpoke) });
-    sharedPoolResult = { pool: 'shared', status: 'Queued', reason: 'Queued for native Workspace inference; harvestLearningResults() opens the proposal PR once a Flow has answered', dryRun };
+    sharedPoolResult = { pool: 'shared', status: 'Queued', reason: 'Queued for native Workspace inference; harvestLearningResults_() opens the proposal PR once a Flow has answered', dryRun };
   }
 
   return { httpStatus: 200, body: { status: 'Completed', dryRun, tenantCount: results.length, results, sharedPoolResult } };

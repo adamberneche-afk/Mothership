@@ -58,14 +58,15 @@ function reportDeployVersion(deps) {
 
 // Real (zero-argument) entry point - same convention as review_queue.js's
 // runHarvestReviewResults()/runReviewQueueCanaryNow() etc: builds real
-// deps from loadConfig()/PropertiesService and delegates to the
+// deps from loadConfig_()/PropertiesService and delegates to the
 // DI-testable core above. Installed by installDeployVersionReportTrigger()
 // below, by handler name, not the DI-taking function itself. Also
 // runnable directly from the Apps Script IDE's function picker (or
 // `clasp run runReportDeployVersionNow`) to confirm it works without
 // waiting for the trigger.
-function runReportDeployVersionNow() {
-  const config = loadConfig();
+function runReportDeployVersionNow(e) {
+  requireTriggerOrOwner_(e);
+  const config = loadConfig_();
   config.scriptProperties = PropertiesService.getScriptProperties();
   const githubFactory = (token) => makeGithubClient(UrlFetchApp.fetch, token);
   const result = reportDeployVersion({ githubFactory, config });
@@ -81,6 +82,11 @@ function runReportDeployVersionNow() {
 // duplicate. Once a day is plenty - this only needs to catch "the live
 // deployment silently fell behind git," not report in near-real-time.
 function installDeployVersionReportTrigger() {
+  requireOwner_();
+  return installDeployVersionReportTrigger_();
+}
+
+function installDeployVersionReportTrigger_() {
   const existing = ScriptApp.getProjectTriggers().map((t) => t.getHandlerFunction());
   if (existing.indexOf('runReportDeployVersionNow') === -1) {
     ScriptApp.newTrigger('runReportDeployVersionNow').timeBased().everyDays(1).create();

@@ -1,8 +1,8 @@
-// Local verification harness for gas/autonomous_agent.js's processRequest()
+// Local verification harness for gas/autonomous_agent.js's processRequest_()
 // and finalizeReviewResult_() - the Apps Script port of api/autonomous_agent.js,
-// now split into an enqueue half (processRequest, called synchronously from
+// now split into an enqueue half (processRequest_, called synchronously from
 // doPost) and a finalize half (finalizeReviewResult_, called by
-// harvestReviewResults() once a human-built Workspace Studio Flow has
+// harvestReviewResults_() once a human-built Workspace Studio Flow has
 // answered - see gas/review_queue.js's header comment for the full
 // mechanics). Same rationale as every other dev-test-gas-*.mjs harness:
 // nothing here calls GitHub, an AI API, or a real Apps Script deployment -
@@ -20,7 +20,7 @@ import { strict as assert } from 'assert';
 // LockService always reports the create-lock as contended, so a test with
 // no QUEUE_SHEET_ID and no reviewQueueSheet override reaches the "nothing
 // to queue into" skip instead of trying to create a real spreadsheet.
-const { processRequest, finalizeReviewResult_ } = loadGasGlobals('constants.js', 'github.js', 'review_queue.js', 'autonomous_agent.js', {
+const { processRequest_, finalizeReviewResult_ } = loadGasGlobals('constants.js', 'github.js', 'review_queue.js', 'autonomous_agent.js', {
   LockService: { getScriptLock: () => ({ tryLock: () => false, releaseLock: () => {} }) },
   Logger: { log: () => {} }
 });
@@ -107,7 +107,7 @@ function makeFakeGithub({
   };
 }
 
-// Wraps a fake github client in the githubFactory shape processRequest now
+// Wraps a fake github client in the githubFactory shape processRequest_ now
 // expects (decision #1: real per-tenant credentials, not one shared
 // client) - records which token each call resolved to.
 function makeFakeGithubFactory(github) {
@@ -176,7 +176,7 @@ const NO_FINDING_JSON = JSON.stringify({
 // below uses, as a real registered spoke on a tenant whose caller key is set (caller
 // auth fails closed now, so every tenant needs one) -
 // these tests exist to exercise queuing/dedup/dry-run/etc., not tenant
-// resolution, and processRequest() now rejects an owner/repo that isn't a
+// resolution, and processRequest_() now rejects an owner/repo that isn't a
 // registered spoke outright (see autonomous_agent.js's resolveTenantIdForSpoke
 // header comment), so they need a real registration to keep reaching the
 // behavior they're actually testing. Multi-tenancy-specific tests below
@@ -215,13 +215,13 @@ function makeFakeScriptProperties(props) {
   return { getProperty: (key) => (all[key] !== undefined ? all[key] : null) };
 }
 
-// --- Enqueue half: processRequest() only queues, never answers directly ----
+// --- Enqueue half: processRequest_() only queues, never answers directly ----
 
 function testProcessRequestQueuesInsteadOfAnswering() {
-  console.log('processRequest() queues a row and responds "Queued" - no more inline AI call/answer');
+  console.log('processRequest_() queues a row and responds "Queued" - no more inline AI call/answer');
   const github = makeFakeGithub();
   const sheet = makeFakeSheet();
-  const { httpStatus, body } = processRequest(
+  const { httpStatus, body } = processRequest_(
     { owner: 'o', repo: 'r', mode: 'debug', callerKey: 'generic-caller-key' },
     { ...BASE_DEPS, githubFactory: makeFakeGithubFactory(github), reviewQueueSheet: sheet, dryRunOverride: true }
   );
@@ -234,19 +234,19 @@ function testProcessRequestQueuesInsteadOfAnswering() {
 }
 
 function testProcessRequestDedupsARepeatedQueueAttempt() {
-  console.log('processRequest() does not queue a second row for the same owner/repo/mode/commit while one is still pending');
+  console.log('processRequest_() does not queue a second row for the same owner/repo/mode/commit while one is still pending');
   const github = makeFakeGithub();
   const sheet = makeFakeSheet();
-  processRequest({ owner: 'o', repo: 'r', mode: 'debug', callerKey: 'generic-caller-key' }, { ...BASE_DEPS, githubFactory: makeFakeGithubFactory(github), reviewQueueSheet: sheet, dryRunOverride: true });
-  const { body } = processRequest({ owner: 'o', repo: 'r', mode: 'debug', callerKey: 'generic-caller-key' }, { ...BASE_DEPS, githubFactory: makeFakeGithubFactory(github), reviewQueueSheet: sheet, dryRunOverride: true });
+  processRequest_({ owner: 'o', repo: 'r', mode: 'debug', callerKey: 'generic-caller-key' }, { ...BASE_DEPS, githubFactory: makeFakeGithubFactory(github), reviewQueueSheet: sheet, dryRunOverride: true });
+  const { body } = processRequest_({ owner: 'o', repo: 'r', mode: 'debug', callerKey: 'generic-caller-key' }, { ...BASE_DEPS, githubFactory: makeFakeGithubFactory(github), reviewQueueSheet: sheet, dryRunOverride: true });
   check('still only one row queued', sheet._rows.length === 1);
   check('second call reports already queued', /already queued/i.test(body.reason || ''));
 }
 
 function testProcessRequestSkipsCleanlyWhenNoQueueSheetConfigured() {
-  console.log('processRequest() fails safe (Skipped, not a crash) when QUEUE_SHEET_ID is not configured, no override is given and none can be created');
+  console.log('processRequest_() fails safe (Skipped, not a crash) when QUEUE_SHEET_ID is not configured, no override is given and none can be created');
   const github = makeFakeGithub();
-  const { httpStatus, body } = processRequest(
+  const { httpStatus, body } = processRequest_(
     { owner: 'o', repo: 'r', mode: 'debug', callerKey: 'generic-caller-key' },
     { ...BASE_DEPS, githubFactory: makeFakeGithubFactory(github), dryRunOverride: true, config: { scriptProperties: BASE_DEPS.config.scriptProperties } }
   );
@@ -264,7 +264,7 @@ function testDecisionLogSkipsAlreadyDecidedCommit() {
   ];
   const github = makeFakeGithub({ decisionLog, commitSha: 'abc123' });
   const sheet = makeFakeSheet();
-  const { body } = processRequest(
+  const { body } = processRequest_(
     { owner: 'o', repo: 'r', mode: 'debug', callerKey: 'generic-caller-key' },
     { ...BASE_DEPS, githubFactory: makeFakeGithubFactory(github), reviewQueueSheet: sheet, dryRunOverride: true }
   );
@@ -280,7 +280,7 @@ function testAiErrorDoesNotBlockRetry() {
   ];
   const github = makeFakeGithub({ decisionLog, commitSha: 'abc123' });
   const sheet = makeFakeSheet();
-  const { body } = processRequest(
+  const { body } = processRequest_(
     { owner: 'o', repo: 'r', mode: 'debug', callerKey: 'generic-caller-key' },
     { ...BASE_DEPS, githubFactory: makeFakeGithubFactory(github), reviewQueueSheet: sheet, dryRunOverride: true }
   );
@@ -295,7 +295,7 @@ function testReplayOfACreatedDecisionSurfacesIssueUrlAtTopLevel() {
   ];
   const github = makeFakeGithub({ decisionLog, commitSha: 'abc123' });
   const sheet = makeFakeSheet();
-  const { body } = processRequest(
+  const { body } = processRequest_(
     { owner: 'o', repo: 'r', mode: 'debug', callerKey: 'generic-caller-key' },
     { ...BASE_DEPS, githubFactory: makeFakeGithubFactory(github), reviewQueueSheet: sheet, dryRunOverride: true }
   );
@@ -311,7 +311,7 @@ function testReplayWithoutAnIssueUrlOmitsTheField() {
   ];
   const github = makeFakeGithub({ decisionLog, commitSha: 'abc123' });
   const sheet = makeFakeSheet();
-  const { body } = processRequest(
+  const { body } = processRequest_(
     { owner: 'o', repo: 'r', mode: 'debug', callerKey: 'generic-caller-key' },
     { ...BASE_DEPS, githubFactory: makeFakeGithubFactory(github), reviewQueueSheet: sheet, dryRunOverride: true }
   );
@@ -329,7 +329,7 @@ function testQuotaExceededBlocksBeforeQueuing() {
   const sheet = makeFakeSheet();
   const scriptProperties = makeFakeScriptProperties({ GLOBEX_TEST_TOKEN: 'globex-secret-token', GLOBEX_TEST_CALLER_KEY: 'globex-caller-key' });
   const now = new Date('2026-08-13T00:00:00Z');
-  const { body } = processRequest(
+  const { body } = processRequest_(
     { owner: 'globex-org', repo: 'globex-repo', mode: 'debug', callerKey: 'globex-caller-key' },
     { ...BASE_DEPS, githubFactory: makeFakeGithubFactory(github), hubGithub, reviewQueueSheet: sheet, dryRunOverride: true, now, config: { scriptProperties }, spokesOverride: TWO_TENANT_SPOKES, tenantsOverride: TWO_TENANTS }
   );
@@ -344,7 +344,7 @@ function testCallerKeyRejectedWhenWrongForATenantThatRequiresOne() {
   const hubGithub = makeFakeHubGithub();
   const sheet = makeFakeSheet();
   const scriptProperties = makeFakeScriptProperties({ GLOBEX_TEST_TOKEN: 'globex-secret-token', GLOBEX_TEST_CALLER_KEY: 'globex-caller-key' });
-  const { httpStatus } = processRequest(
+  const { httpStatus } = processRequest_(
     { owner: 'globex-org', repo: 'globex-repo', mode: 'debug', callerKey: 'wrong-key' },
     { ...BASE_DEPS, githubFactory: makeFakeGithubFactory(github), hubGithub, reviewQueueSheet: sheet, dryRunOverride: true, config: { scriptProperties }, spokesOverride: TWO_TENANT_SPOKES, tenantsOverride: TWO_TENANTS }
   );
@@ -358,7 +358,7 @@ function testCallerKeyAcceptedWhenCorrect() {
   const hubGithub = makeFakeHubGithub();
   const sheet = makeFakeSheet();
   const scriptProperties = makeFakeScriptProperties({ GLOBEX_TEST_TOKEN: 'globex-secret-token', GLOBEX_TEST_CALLER_KEY: 'globex-caller-key' });
-  const { httpStatus } = processRequest(
+  const { httpStatus } = processRequest_(
     { owner: 'globex-org', repo: 'globex-repo', mode: 'debug', callerKey: 'globex-caller-key' },
     { ...BASE_DEPS, githubFactory: makeFakeGithubFactory(github), hubGithub, reviewQueueSheet: sheet, dryRunOverride: true, config: { scriptProperties }, spokesOverride: TWO_TENANT_SPOKES, tenantsOverride: TWO_TENANTS }
   );
@@ -372,13 +372,13 @@ function testUnregisteredSpokeIsRejectedOutright() {
   // the "default" tenant - and its GLOBAL_GITHUB_TOKEN-backed credential -
   // for ANY owner/repo, not just this hub's own registered spokes. It now
   // returns no tenant at all for an unmatched owner/repo, and
-  // processRequest() rejects the request before any GitHub call runs.
+  // processRequest_() rejects the request before any GitHub call runs.
   console.log('Multi-tenancy: an owner/repo that is not a registered spoke of ANY tenant is rejected outright, before any GitHub call runs');
   const github = makeFakeGithub();
   const factory = makeFakeGithubFactory(github);
   const hubGithub = makeFakeHubGithub();
   const sheet = makeFakeSheet();
-  const { httpStatus, body } = processRequest(
+  const { httpStatus, body } = processRequest_(
     { owner: 'not-registered-owner', repo: 'not-registered-repo', mode: 'debug' },
     { ...BASE_DEPS, githubFactory: factory, hubGithub, reviewQueueSheet: sheet, dryRunOverride: true, config: { globalGithubToken: 'the-global-token' }, spokesOverride: TWO_TENANT_SPOKES, tenantsOverride: TWO_TENANTS }
   );
@@ -395,7 +395,7 @@ function testRegisteredSpokeResolvesItsOwnTenantCredential() {
   const hubGithub = makeFakeHubGithub();
   const sheet = makeFakeSheet();
   const scriptProperties = makeFakeScriptProperties({ ACME_TEST_TOKEN: 'acme-secret-token' });
-  processRequest(
+  processRequest_(
     { owner: 'acme-org', repo: 'acme-repo', mode: 'debug', callerKey: 'acme-caller-key' },
     { ...BASE_DEPS, githubFactory: factory, hubGithub, reviewQueueSheet: sheet, dryRunOverride: true, config: { globalGithubToken: 'the-global-token', scriptProperties }, spokesOverride: TWO_TENANT_SPOKES, tenantsOverride: TWO_TENANTS }
   );
@@ -409,7 +409,7 @@ function testSuspendedTenantIsSkippedBeforeAnyGithubCall() {
   const sheet = makeFakeSheet();
   const scriptProperties = makeFakeScriptProperties({ ACME_TEST_TOKEN: 'acme-secret-token' });
   const suspendedTenants = TWO_TENANTS.map(t => t.tenantId === 'acme' ? { ...t, status: 'suspended' } : t);
-  const { httpStatus, body } = processRequest(
+  const { httpStatus, body } = processRequest_(
     { owner: 'acme-org', repo: 'acme-repo', mode: 'debug', callerKey: 'acme-caller-key' },
     { ...BASE_DEPS, githubFactory: makeFakeGithubFactory(github), hubGithub, reviewQueueSheet: sheet, dryRunOverride: true, config: { scriptProperties }, spokesOverride: TWO_TENANT_SPOKES, tenantsOverride: suspendedTenants }
   );
@@ -428,7 +428,7 @@ function testTenantWithUnresolvableCredentialIsHardSkippedNeverFallsBackToGlobal
   // Deliberately no ACME_TEST_TOKEN in scriptProperties - simulates a
   // misconfigured/revoked credential ref for a tenant that DOES exist.
   const scriptProperties = makeFakeScriptProperties({});
-  const { httpStatus, body } = processRequest(
+  const { httpStatus, body } = processRequest_(
     { owner: 'acme-org', repo: 'acme-repo', mode: 'debug', callerKey: 'acme-caller-key' },
     { ...BASE_DEPS, githubFactory: factory, hubGithub, reviewQueueSheet: sheet, dryRunOverride: true, config: { globalGithubToken: 'the-global-token', scriptProperties }, spokesOverride: TWO_TENANT_SPOKES, tenantsOverride: TWO_TENANTS }
   );
@@ -449,7 +449,7 @@ function testTenantWithNoCallerKeyRefIsRefused() {
     const { callerKeyRef, ...rest } = t;
     return rest;
   });
-  const { httpStatus, body } = processRequest(
+  const { httpStatus, body } = processRequest_(
     { owner: 'acme-org', repo: 'acme-repo', mode: 'debug', callerKey: 'anything' },
     { ...BASE_DEPS, githubFactory: makeFakeGithubFactory(github), hubGithub, reviewQueueSheet: sheet, dryRunOverride: true, config: { scriptProperties }, spokesOverride: TWO_TENANT_SPOKES, tenantsOverride: noKeyTenants }
   );
@@ -466,7 +466,7 @@ function testUnsetCallerKeyPropertyIsRefused() {
   const sheet = makeFakeSheet();
   const scriptProperties = makeFakeScriptProperties({ GLOBEX_TEST_TOKEN: 'globex-secret-token' });
   for (const callerKey of [undefined, '', 'some-guess']) {
-    const { httpStatus, body } = processRequest(
+    const { httpStatus, body } = processRequest_(
       { owner: 'globex-org', repo: 'globex-repo', mode: 'debug', callerKey },
       { ...BASE_DEPS, githubFactory: makeFakeGithubFactory(github), hubGithub, reviewQueueSheet: sheet, dryRunOverride: true, config: { scriptProperties }, spokesOverride: TWO_TENANT_SPOKES, tenantsOverride: TWO_TENANTS }
     );
@@ -482,7 +482,7 @@ function testMissingCallerKeyIsRefused() {
   const hubGithub = makeFakeHubGithub();
   const sheet = makeFakeSheet();
   const scriptProperties = makeFakeScriptProperties({ GLOBEX_TEST_TOKEN: 'globex-secret-token', GLOBEX_TEST_CALLER_KEY: 'globex-caller-key' });
-  const { httpStatus } = processRequest(
+  const { httpStatus } = processRequest_(
     { owner: 'globex-org', repo: 'globex-repo', mode: 'debug' },
     { ...BASE_DEPS, githubFactory: makeFakeGithubFactory(github), hubGithub, reviewQueueSheet: sheet, dryRunOverride: true, config: { scriptProperties }, spokesOverride: TWO_TENANT_SPOKES, tenantsOverride: TWO_TENANTS }
   );
@@ -498,7 +498,7 @@ function testQuotaUnderLimitProceedsToQueuing() {
   const sheet = makeFakeSheet();
   const scriptProperties = makeFakeScriptProperties({ GLOBEX_TEST_TOKEN: 'globex-secret-token', GLOBEX_TEST_CALLER_KEY: 'globex-caller-key' });
   const now = new Date('2026-08-13T00:00:00Z');
-  const { body } = processRequest(
+  const { body } = processRequest_(
     { owner: 'globex-org', repo: 'globex-repo', mode: 'debug', callerKey: 'globex-caller-key' },
     { ...BASE_DEPS, githubFactory: makeFakeGithubFactory(github), hubGithub, reviewQueueSheet: sheet, dryRunOverride: true, now, config: { scriptProperties }, spokesOverride: TWO_TENANT_SPOKES, tenantsOverride: TWO_TENANTS }
   );
@@ -513,7 +513,7 @@ function testNullQuotaMeansUnlimited() {
   hubGithub._logs.acme = Array.from({ length: 500 }, () => ({ tenantId: 'acme', timestamp: '2026-08-01T00:00:00Z', eventType: 'review_run' }));
   const sheet = makeFakeSheet();
   const scriptProperties = makeFakeScriptProperties({ ACME_TEST_TOKEN: 'acme-secret-token' });
-  processRequest(
+  processRequest_(
     { owner: 'acme-org', repo: 'acme-repo', mode: 'debug', callerKey: 'acme-caller-key' },
     { ...BASE_DEPS, githubFactory: makeFakeGithubFactory(github), hubGithub, reviewQueueSheet: sheet, dryRunOverride: true, config: { scriptProperties }, spokesOverride: TWO_TENANT_SPOKES, tenantsOverride: TWO_TENANTS }
   );
@@ -533,7 +533,7 @@ function testDiffOrdersCodeFilesBeforeDocFilesWhenBothCantFit() {
   ];
   const github = makeFakeGithub({ diffFiles });
   const sheet = makeFakeSheet();
-  processRequest(
+  processRequest_(
     { owner: 'o', repo: 'r', mode: 'debug', callerKey: 'generic-caller-key' },
     { ...BASE_DEPS, githubFactory: makeFakeGithubFactory(github), reviewQueueSheet: sheet, dryRunOverride: true }
   );
@@ -551,7 +551,7 @@ function testDiffCapsAnySingleFileSoItCannotStarveTheRest() {
   ];
   const github = makeFakeGithub({ diffFiles });
   const sheet = makeFakeSheet();
-  processRequest(
+  processRequest_(
     { owner: 'o', repo: 'r', mode: 'debug', callerKey: 'generic-caller-key' },
     { ...BASE_DEPS, githubFactory: makeFakeGithubFactory(github), reviewQueueSheet: sheet, dryRunOverride: true }
   );
@@ -569,7 +569,7 @@ function testDiffNotesOmittedFilesWhenTheyDontFit() {
   }));
   const github = makeFakeGithub({ diffFiles });
   const sheet = makeFakeSheet();
-  processRequest(
+  processRequest_(
     { owner: 'o', repo: 'r', mode: 'debug', callerKey: 'generic-caller-key' },
     { ...BASE_DEPS, githubFactory: makeFakeGithubFactory(github), reviewQueueSheet: sheet, dryRunOverride: true }
   );

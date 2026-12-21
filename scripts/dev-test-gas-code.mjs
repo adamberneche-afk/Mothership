@@ -135,13 +135,13 @@ function loadCodeWithFakes({ props = {}, aiJsonContent = NO_FINDING_JSON, github
 }
 
 // A 404 for any GitHub content/commit lookup, and the AI returning
-// "no findings" - the shortest path through processRequest that still
+// "no findings" - the shortest path through processRequest_ that still
 // exercises doPost's full routing and response-shaping.
 const NOT_FOUND = { getResponseCode: () => 404, getContentText: () => '{}' };
 
 // Registers 'o'/'r' (every generic doPost test below's owner/repo) as a
 // real spoke on a tenant whose caller key is GENERIC_TEST_CALLER_KEY (caller
-// auth fails closed, so every tenant needs one) - processRequest() now
+// auth fails closed, so every tenant needs one) - processRequest_() now
 // rejects an owner/repo that isn't a registered spoke outright (see
 // autonomous_agent.js's resolveTenantIdForSpoke), and these tests exist to
 // exercise doPost's routing/config-loading, not tenant resolution. Longer
@@ -182,7 +182,7 @@ function testExplicitEndpointRoutesToRecursiveLearning() {
   const e = { parameter: { endpoint: 'recursive_learning' }, postData: { contents: JSON.stringify({ adminToken: 'admin-tok' }) } };
   const output = context.doPost(e);
   const body = JSON.parse(output._text);
-  check('routed to runRecursiveLearning (its distinct "no spokes" message)', /no spokes/i.test(body.reason || ''));
+  check('routed to runRecursiveLearning_ (its distinct "no spokes" message)', /no spokes/i.test(body.reason || ''));
 }
 
 // ?endpoint=recursive_learning used to run for any caller on a web app
@@ -202,7 +202,7 @@ function testRecursiveLearningRefusesWithoutTheAdminToken() {
     const body = JSON.parse(context.doPost({ parameter, postData: { contents: c.contents } })._text);
     check(`${c.name}: _httpStatus is 401`, body._httpStatus === 401);
     check(`${c.name}: error is Unauthorized`, body.error === 'Unauthorized');
-    check(`${c.name}: nothing was fetched (runRecursiveLearning never ran)`, urlFetchApp.calls.length === 0);
+    check(`${c.name}: nothing was fetched (runRecursiveLearning_ never ran)`, urlFetchApp.calls.length === 0);
   }
 }
 
@@ -275,7 +275,7 @@ function testGetWithNoRecognizedEndpointStillReturnsAPlainInfoPage() {
 // gas/spoke_poller.js's trigger handler builds its own dependencies the way
 // doPost() does (buildHubDeps_). With every GitHub read 404ing, the
 // registry is empty, so the run polls nothing - but it has to get that far
-// through the real loadConfig/makeGithubClient/Script Properties wiring
+// through the real loadConfig_/makeGithubClient/Script Properties wiring
 // and leave a status record behind.
 function testSpokePollerTriggerHandlerRunsThroughRealWiring() {
   console.log('pollSpokesDebug() runs through the same config/github wiring as doPost and records its run');

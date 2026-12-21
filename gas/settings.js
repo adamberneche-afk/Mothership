@@ -68,7 +68,7 @@ function htmlEscape_(str) {
 // token" cases would be nice, but "unset" has to say something actionable to
 // whoever legitimately owns the deployment, so it's the one case allowed to
 // be explicit; a wrong-token response stays generic on purpose.
-function renderSettingsPage(token) {
+function renderSettingsPage_(token) {
   const props = PropertiesService.getScriptProperties();
   const adminToken = props.getProperty('ADMIN_SETTINGS_TOKEN');
 
@@ -302,9 +302,9 @@ function renderFormHtml_(token, currentValues) {
 function installHubTriggers(token) {
   requireAdminToken_(token);
   const before = ScriptApp.getProjectTriggers().map((t) => t.getHandlerFunction());
-  installReviewQueueTriggers();
-  installDeployVersionReportTrigger();
-  installSpokePollerTriggers();
+  installReviewQueueTriggers_();
+  installDeployVersionReportTrigger_();
+  installSpokePollerTriggers_();
   const after = ScriptApp.getProjectTriggers().map((t) => t.getHandlerFunction());
   return { installed: after.filter((h) => before.indexOf(h) === -1), present: after };
 }

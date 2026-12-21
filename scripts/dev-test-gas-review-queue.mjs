@@ -2,8 +2,8 @@
 // layer between this Apps Script backend and a human-built Google
 // Workspace Studio Flow's native inference step. Covers what
 // dev-test-gas-handler.mjs/dev-test-gas-recursive-learning.mjs don't:
-// ensureQueueTab_'s tab-creation behavior, harvestReviewResults'/
-// harvestLearningResults' row-scanning and error-status handling, the
+// ensureQueueTab_'s tab-creation behavior, harvestReviewResults_'/
+// harvestLearningResults_' row-scanning and error-status handling, the
 // liveness checks, and installReviewQueueTriggers' idempotency. Same
 // vm-based harness real Apps Script uses to run these files.
 //
@@ -38,20 +38,20 @@ function freshContext() {
 // --- ensureQueueTab_ / openQueueSpreadsheet_ (via the harvest functions) ---
 
 function testHarvestReturnsZeroWhenQueueSheetIdUnconfigured() {
-  console.log('harvestReviewResults/harvestLearningResults: no QUEUE_SHEET_ID configured is a clean {harvested: 0}, not a crash');
+  console.log('harvestReviewResults_/harvestLearningResults_: no QUEUE_SHEET_ID configured is a clean {harvested: 0}, not a crash');
   const ctx = freshContext();
-  const r1 = ctx.harvestReviewResults({ ...BASE_DEPS, config: {} });
-  const r2 = ctx.harvestLearningResults({ ...BASE_DEPS, config: {} });
-  check('harvestReviewResults returns harvested: 0', r1.harvested === 0);
-  check('harvestLearningResults returns harvested: 0', r2.harvested === 0);
+  const r1 = ctx.harvestReviewResults_({ ...BASE_DEPS, config: {} });
+  const r2 = ctx.harvestLearningResults_({ ...BASE_DEPS, config: {} });
+  check('harvestReviewResults_ returns harvested: 0', r1.harvested === 0);
+  check('harvestLearningResults_ returns harvested: 0', r2.harvested === 0);
 }
 
 function testHarvestCreatesTheTabOnFirstRunIfMissing() {
-  console.log('harvestReviewResults creates the ReviewQueue tab (with headers) on a brand-new spreadsheet');
+  console.log('harvestReviewResults_ creates the ReviewQueue tab (with headers) on a brand-new spreadsheet');
   const ctx = freshContext();
   const spreadsheet = makeFakeSpreadsheet();
   ctx.SpreadsheetApp = makeFakeSpreadsheetApp({ 'sheet-1': spreadsheet });
-  const result = ctx.harvestReviewResults({ ...BASE_DEPS, config: { queueSheetId: 'sheet-1' } });
+  const result = ctx.harvestReviewResults_({ ...BASE_DEPS, config: { queueSheetId: 'sheet-1' } });
   check('nothing to harvest on a freshly created tab', result.harvested === 0);
   check('the ReviewQueue tab now exists', !!spreadsheet.getSheetByName('ReviewQueue'));
   check('the tab got a real header row', spreadsheet.getSheetByName('ReviewQueue')._rows[0][0] === 'Timestamp');
@@ -126,10 +126,10 @@ function testAutoCreateRechecksUnderTheLockBeforeCreating() {
   check('SpreadsheetApp.create was never called', createCalls === 0);
 }
 
-// --- harvestReviewResults: row scanning + status transitions ---------------
+// --- harvestReviewResults_: row scanning + status transitions ---------------
 
 function testHarvestReviewSkipsRowsNotYetEvaluated() {
-  console.log('harvestReviewResults only acts on EVALUATED rows, leaves READY/HARVESTED rows untouched');
+  console.log('harvestReviewResults_ only acts on EVALUATED rows, leaves READY/HARVESTED rows untouched');
   const ctx = freshContext();
   const rqSheet = makeFakeSheet([
     ['Timestamp', 'Owner', 'Repo', 'Mode', 'CommitSha', 'ReadyStatus', 'PromptText', 'GeminiFullOutput'],
@@ -139,14 +139,14 @@ function testHarvestReviewSkipsRowsNotYetEvaluated() {
   const spreadsheet = makeFakeSpreadsheet({ ReviewQueue: rqSheet });
   ctx.SpreadsheetApp = makeFakeSpreadsheetApp({ 'sheet-1': spreadsheet });
   const github = makeFakeGithubForFinalize();
-  const result = ctx.harvestReviewResults({ ...BASE_DEPS, githubFactory: () => github, hubGithub: github, config: { queueSheetId: 'sheet-1' } });
+  const result = ctx.harvestReviewResults_({ ...BASE_DEPS, githubFactory: () => github, hubGithub: github, config: { queueSheetId: 'sheet-1' } });
   check('nothing was harvested', result.harvested === 0);
   check('READY row untouched', rqSheet._rows[1][5] === 'READY');
   check('HARVESTED row untouched', rqSheet._rows[2][5] === 'HARVESTED');
 }
 
 function testHarvestReviewMarksEmptyOutputAsError() {
-  console.log('harvestReviewResults marks an EVALUATED row with a blank GeminiFullOutput as ERROR_EMPTY_OUTPUT, not a crash');
+  console.log('harvestReviewResults_ marks an EVALUATED row with a blank GeminiFullOutput as ERROR_EMPTY_OUTPUT, not a crash');
   const ctx = freshContext();
   const rqSheet = makeFakeSheet([
     ['Timestamp', 'Owner', 'Repo', 'Mode', 'CommitSha', 'ReadyStatus', 'PromptText', 'GeminiFullOutput'],
@@ -154,13 +154,13 @@ function testHarvestReviewMarksEmptyOutputAsError() {
   ]);
   const spreadsheet = makeFakeSpreadsheet({ ReviewQueue: rqSheet });
   ctx.SpreadsheetApp = makeFakeSpreadsheetApp({ 'sheet-1': spreadsheet });
-  const result = ctx.harvestReviewResults({ ...BASE_DEPS, config: { queueSheetId: 'sheet-1' } });
+  const result = ctx.harvestReviewResults_({ ...BASE_DEPS, config: { queueSheetId: 'sheet-1' } });
   check('nothing counted as harvested', result.harvested === 0);
   check('row marked ERROR_EMPTY_OUTPUT', rqSheet._rows[1][5] === 'ERROR_EMPTY_OUTPUT');
 }
 
 function testHarvestReviewCallsFinalizeAndMarksHarvested() {
-  console.log('harvestReviewResults calls finalizeReviewResult_ for a real EVALUATED row and marks it HARVESTED on success');
+  console.log('harvestReviewResults_ calls finalizeReviewResult_ for a real EVALUATED row and marks it HARVESTED on success');
   const ctx = freshContext();
   const noFindingJson = JSON.stringify({ has_findings: false, action_summary: '', code_patch: '', value_impact: { reasoning: '' } });
   const rqSheet = makeFakeSheet([
@@ -170,7 +170,7 @@ function testHarvestReviewCallsFinalizeAndMarksHarvested() {
   const spreadsheet = makeFakeSpreadsheet({ ReviewQueue: rqSheet });
   ctx.SpreadsheetApp = makeFakeSpreadsheetApp({ 'sheet-1': spreadsheet });
   const github = makeFakeGithubForFinalize();
-  const result = ctx.harvestReviewResults({ ...BASE_DEPS, githubFactory: () => github, hubGithub: github, config: { queueSheetId: 'sheet-1', dryRunMode: 'true' } });
+  const result = ctx.harvestReviewResults_({ ...BASE_DEPS, githubFactory: () => github, hubGithub: github, config: { queueSheetId: 'sheet-1', dryRunMode: 'true' } });
   check('one row harvested', result.harvested === 1);
   check('row marked HARVESTED', rqSheet._rows[1][5] === 'HARVESTED');
   // hubGithub and githubFactory both resolve to this same fake here, so
@@ -181,7 +181,7 @@ function testHarvestReviewCallsFinalizeAndMarksHarvested() {
 }
 
 function testHarvestReviewMarksThrownErrorsDistinctly() {
-  console.log('harvestReviewResults marks a row ERROR_HARVEST_FAILED (not HARVESTED) if finalizeReviewResult_ throws, and keeps going');
+  console.log('harvestReviewResults_ marks a row ERROR_HARVEST_FAILED (not HARVESTED) if finalizeReviewResult_ throws, and keeps going');
   const ctx = freshContext();
   const rqSheet = makeFakeSheet([
     ['Timestamp', 'Owner', 'Repo', 'Mode', 'CommitSha', 'ReadyStatus', 'PromptText', 'GeminiFullOutput'],
@@ -195,7 +195,7 @@ function testHarvestReviewMarksThrownErrorsDistinctly() {
   // actually exercise the ERROR_HARVEST_FAILED path, force githubFactory
   // itself to throw (a plausible real failure: a revoked credential).
   const throwingFactory = () => { throw new Error('credential revoked'); };
-  const result = ctx.harvestReviewResults({ ...BASE_DEPS, githubFactory: throwingFactory, hubGithub: {}, config: { queueSheetId: 'sheet-1' } });
+  const result = ctx.harvestReviewResults_({ ...BASE_DEPS, githubFactory: throwingFactory, hubGithub: {}, config: { queueSheetId: 'sheet-1' } });
   check('nothing counted as harvested', result.harvested === 0);
   check('row marked ERROR_HARVEST_FAILED', rqSheet._rows[1][5] === 'ERROR_HARVEST_FAILED');
 }
@@ -215,10 +215,10 @@ function makeFakeGithubForFinalize() {
   };
 }
 
-// --- checkReviewQueueLiveness / checkLearningQueueLiveness ------------------
+// --- checkReviewQueueLiveness_ / checkLearningQueueLiveness_ ------------------
 
 function testLivenessDistinguishesNeverAnsweredFromSlowFromAnswered() {
-  console.log('checkReviewQueueLiveness distinguishes "never answered" from "slow" from "has answered before" - same backstop as cas-ccps\'s checkFlow2Liveness');
+  console.log('checkReviewQueueLiveness_ distinguishes "never answered" from "slow" from "has answered before" - same backstop as cas-ccps\'s checkFlow2Liveness');
   const ctx = freshContext();
 
   // Case 1: rows READY, none ever answered.
@@ -229,7 +229,7 @@ function testLivenessDistinguishesNeverAnsweredFromSlowFromAnswered() {
   ]);
   let spreadsheet = makeFakeSpreadsheet({ ReviewQueue: neverAnsweredSheet });
   ctx.SpreadsheetApp = makeFakeSpreadsheetApp({ 'sheet-1': spreadsheet });
-  let report = ctx.checkReviewQueueLiveness({ queueSheetId: 'sheet-1' });
+  let report = ctx.checkReviewQueueLiveness_({ queueSheetId: 'sheet-1' });
   check('1 ready, 0 answered, everAnswered false', report.ready === 1 && report.answered === 0 && report.everAnswered === false);
   check('oldestReadyMins reflects the real age (~45 min)', report.oldestReadyMins >= 44 && report.oldestReadyMins <= 46);
 
@@ -242,12 +242,12 @@ function testLivenessDistinguishesNeverAnsweredFromSlowFromAnswered() {
   ]);
   spreadsheet = makeFakeSpreadsheet({ ReviewQueue: mixedSheet });
   ctx.SpreadsheetApp = makeFakeSpreadsheetApp({ 'sheet-2': spreadsheet });
-  report = ctx.checkReviewQueueLiveness({ queueSheetId: 'sheet-2' });
+  report = ctx.checkReviewQueueLiveness_({ queueSheetId: 'sheet-2' });
   check('1 ready, 1 answered, everAnswered true', report.ready === 1 && report.answered === 1 && report.everAnswered === true);
 }
 
 function testLivenessCatchesARowStuckAtReadyWithRealOutput() {
-  console.log('checkReviewQueueLiveness catches a row where the Flow wrote real output but never advanced ReadyStatus past READY - the exact bug KOS\'s checkFlow2Binding found and fixed for cas-ccps');
+  console.log('checkReviewQueueLiveness_ catches a row where the Flow wrote real output but never advanced ReadyStatus past READY - the exact bug KOS\'s checkFlow2Binding found and fixed for cas-ccps');
   const ctx = freshContext();
   const sheet = makeFakeSheet([
     ['Timestamp', 'Owner', 'Repo', 'Mode', 'CommitSha', 'ReadyStatus', 'PromptText', 'GeminiFullOutput'],
@@ -255,14 +255,14 @@ function testLivenessCatchesARowStuckAtReadyWithRealOutput() {
   ]);
   const spreadsheet = makeFakeSpreadsheet({ ReviewQueue: sheet });
   ctx.SpreadsheetApp = makeFakeSpreadsheetApp({ 'sheet-1': spreadsheet });
-  const report = ctx.checkReviewQueueLiveness({ queueSheetId: 'sheet-1' });
+  const report = ctx.checkReviewQueueLiveness_({ queueSheetId: 'sheet-1' });
   check('reported as stuckAtReady, not as a healthy "answered" row', report.stuckAtReady === 1 && report.answered === 0);
   check('not double-counted as still ready-and-waiting either', report.ready === 0);
   check('everAnswered is NOT set from a stuck row - it never really reached harvest', report.everAnswered === false);
 }
 
 function testLearningQueueLivenessSameShape() {
-  console.log('checkLearningQueueLiveness reports the same three-state shape for LearningQueue rows');
+  console.log('checkLearningQueueLiveness_ reports the same three-state shape for LearningQueue rows');
   const ctx = freshContext();
   const sheet = makeFakeSheet([
     ['Timestamp', 'Kind', 'TenantId', 'ReadyStatus', 'PromptText', 'GeminiFullOutput', 'ContextJson'],
@@ -270,14 +270,14 @@ function testLearningQueueLivenessSameShape() {
   ]);
   const spreadsheet = makeFakeSpreadsheet({ LearningQueue: sheet });
   ctx.SpreadsheetApp = makeFakeSpreadsheetApp({ 'sheet-1': spreadsheet });
-  const report = ctx.checkLearningQueueLiveness({ queueSheetId: 'sheet-1' });
+  const report = ctx.checkLearningQueueLiveness_({ queueSheetId: 'sheet-1' });
   check('1 ready, 0 answered, everAnswered false', report.ready === 1 && report.answered === 0 && report.everAnswered === false);
 }
 
 function testLivenessFailsSafeWithNoQueueSheetConfigured() {
   console.log('Both liveness checks report a clean all-zero report, not a crash, when QUEUE_SHEET_ID is unconfigured');
   const ctx = freshContext();
-  const report = ctx.checkReviewQueueLiveness({});
+  const report = ctx.checkReviewQueueLiveness_({});
   check('all-zero, not a throw', report.ready === 0 && report.answered === 0 && report.everAnswered === false);
 }
 
@@ -289,7 +289,7 @@ function testLivenessNowWrappersLoadConfigAndLogASentence() {
   const props = { QUEUE_SHEET_ID: 'sheet-1' };
   const ctx = loadGasGlobals('constants.js', 'github.js', 'review_queue.js', 'autonomous_agent.js', 'recursive_learning.js', {
     Logger,
-    loadConfig: () => ({ queueSheetId: props.QUEUE_SHEET_ID || null }),
+    loadConfig_: () => ({ queueSheetId: props.QUEUE_SHEET_ID || null }),
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => (props[k] !== undefined ? props[k] : null), setProperty: (k, v) => { props[k] = v; } }) }
   });
   const rq = makeFakeSheet([
@@ -371,97 +371,97 @@ function testInstallTriggersOnlyCreatesTheMissingOne() {
   check('only the missing learning trigger was created', names.length === 1 && names[0] === 'runHarvestLearningResults');
 }
 
-// --- checkReviewQueueBinding / checkLearningQueueBinding --------------------
+// --- checkReviewQueueBinding_ / checkLearningQueueBinding_ --------------------
 
 function testBindingReportsOkWhenHeadersMatchExactly() {
-  console.log('checkReviewQueueBinding reports ok:true when the sheet header row matches RQ_HEADERS exactly');
+  console.log('checkReviewQueueBinding_ reports ok:true when the sheet header row matches RQ_HEADERS exactly');
   const ctx = freshContext();
   const sheet = makeFakeSheet([
     ['Timestamp', 'Owner', 'Repo', 'Mode', 'CommitSha', 'ReadyStatus', 'PromptText', 'GeminiFullOutput']
   ]);
   const spreadsheet = makeFakeSpreadsheet({ ReviewQueue: sheet });
   ctx.SpreadsheetApp = makeFakeSpreadsheetApp({ 'sheet-1': spreadsheet });
-  const report = ctx.checkReviewQueueBinding({ queueSheetId: 'sheet-1' });
+  const report = ctx.checkReviewQueueBinding_({ queueSheetId: 'sheet-1' });
   check('ok is true', report.ok === true);
   check('nothing missing/mismatched/extra', report.missing.length === 0 && report.mismatched.length === 0 && report.extra.length === 0);
 }
 
 function testBindingCatchesAMissingColumn() {
-  console.log('checkReviewQueueBinding catches a header cell a human deleted while hand-editing the sheet');
+  console.log('checkReviewQueueBinding_ catches a header cell a human deleted while hand-editing the sheet');
   const ctx = freshContext();
   const sheet = makeFakeSheet([
     ['Timestamp', 'Owner', 'Repo', 'Mode', 'CommitSha', '', 'PromptText', 'GeminiFullOutput']
   ]);
   const spreadsheet = makeFakeSpreadsheet({ ReviewQueue: sheet });
   ctx.SpreadsheetApp = makeFakeSpreadsheetApp({ 'sheet-1': spreadsheet });
-  const report = ctx.checkReviewQueueBinding({ queueSheetId: 'sheet-1' });
+  const report = ctx.checkReviewQueueBinding_({ queueSheetId: 'sheet-1' });
   check('ok is false', report.ok === false);
   check('ReadyStatus reported missing', report.missing.includes('ReadyStatus'));
 }
 
 function testBindingCatchesARenamedColumn() {
-  console.log('checkReviewQueueBinding catches a header cell a human renamed (not blank, just wrong)');
+  console.log('checkReviewQueueBinding_ catches a header cell a human renamed (not blank, just wrong)');
   const ctx = freshContext();
   const sheet = makeFakeSheet([
     ['Timestamp', 'Owner', 'Repository', 'Mode', 'CommitSha', 'ReadyStatus', 'PromptText', 'GeminiFullOutput']
   ]);
   const spreadsheet = makeFakeSpreadsheet({ ReviewQueue: sheet });
   ctx.SpreadsheetApp = makeFakeSpreadsheetApp({ 'sheet-1': spreadsheet });
-  const report = ctx.checkReviewQueueBinding({ queueSheetId: 'sheet-1' });
+  const report = ctx.checkReviewQueueBinding_({ queueSheetId: 'sheet-1' });
   check('ok is false', report.ok === false);
   check('the mismatch is reported at the right index with expected/got', report.mismatched.some((m) => m.index === 2 && m.expected === 'Repo' && m.got === 'Repository'));
 }
 
 function testBindingCatchesAnExtraColumn() {
-  console.log('checkReviewQueueBinding catches an extra column tacked onto the end of the header row');
+  console.log('checkReviewQueueBinding_ catches an extra column tacked onto the end of the header row');
   const ctx = freshContext();
   const sheet = makeFakeSheet([
     ['Timestamp', 'Owner', 'Repo', 'Mode', 'CommitSha', 'ReadyStatus', 'PromptText', 'GeminiFullOutput', 'Notes']
   ]);
   const spreadsheet = makeFakeSpreadsheet({ ReviewQueue: sheet });
   ctx.SpreadsheetApp = makeFakeSpreadsheetApp({ 'sheet-1': spreadsheet });
-  const report = ctx.checkReviewQueueBinding({ queueSheetId: 'sheet-1' });
+  const report = ctx.checkReviewQueueBinding_({ queueSheetId: 'sheet-1' });
   check('ok is false', report.ok === false);
   check('the extra column is reported', report.extra.includes('Notes'));
 }
 
 function testLearningBindingSameShape() {
-  console.log('checkLearningQueueBinding reports the same shape against LQ_HEADERS');
+  console.log('checkLearningQueueBinding_ reports the same shape against LQ_HEADERS');
   const ctx = freshContext();
   const sheet = makeFakeSheet([
     ['Timestamp', 'Kind', 'TenantId', 'ReadyStatus', 'PromptText', 'GeminiFullOutput', 'ContextJson']
   ]);
   const spreadsheet = makeFakeSpreadsheet({ LearningQueue: sheet });
   ctx.SpreadsheetApp = makeFakeSpreadsheetApp({ 'sheet-1': spreadsheet });
-  const report = ctx.checkLearningQueueBinding({ queueSheetId: 'sheet-1' });
+  const report = ctx.checkLearningQueueBinding_({ queueSheetId: 'sheet-1' });
   check('ok is true', report.ok === true);
 }
 
 function testBindingFailsSafeWithNoQueueSheetConfigured() {
-  console.log('checkReviewQueueBinding reports a clean not-ok, not a crash, when QUEUE_SHEET_ID is unconfigured');
+  console.log('checkReviewQueueBinding_ reports a clean not-ok, not a crash, when QUEUE_SHEET_ID is unconfigured');
   const ctx = freshContext();
-  const report = ctx.checkReviewQueueBinding({});
+  const report = ctx.checkReviewQueueBinding_({});
   check('ok is false', report.ok === false);
   check('reason explains why', typeof report.reason === 'string' && report.reason.length > 0);
 }
 
-// --- installReviewQueueFixture / installLearningQueueFixture ----------------
+// --- installReviewQueueFixture_ / installLearningQueueFixture_ ----------------
 
 function testInstallReviewFixtureAppendsAFixtureRow() {
-  console.log('installReviewQueueFixture appends a _fixture/_fixture row a human can point a Flow test run at');
+  console.log('installReviewQueueFixture_ appends a _fixture/_fixture row a human can point a Flow test run at');
   const ctx = freshContext();
   const rqSheet = makeFakeSheet([
     ['Timestamp', 'Owner', 'Repo', 'Mode', 'CommitSha', 'ReadyStatus', 'PromptText', 'GeminiFullOutput']
   ]);
   const spreadsheet = makeFakeSpreadsheet({ ReviewQueue: rqSheet });
   ctx.SpreadsheetApp = makeFakeSpreadsheetApp({ 'sheet-1': spreadsheet });
-  const result = ctx.installReviewQueueFixture({ queueSheetId: 'sheet-1' });
+  const result = ctx.installReviewQueueFixture_({ queueSheetId: 'sheet-1' });
   check('reports ok, not already installed', result.ok === true && result.alreadyInstalled === false);
   check('a _fixture/_fixture row landed with ReadyStatus READY', rqSheet._rows.some((r) => r[1] === '_fixture' && r[2] === '_fixture' && r[5] === 'READY'));
 }
 
 function testInstallReviewFixtureIsIdempotent() {
-  console.log('installReviewQueueFixture never installs a second fixture row when one already exists');
+  console.log('installReviewQueueFixture_ never installs a second fixture row when one already exists');
   const ctx = freshContext();
   const rqSheet = makeFakeSheet([
     ['Timestamp', 'Owner', 'Repo', 'Mode', 'CommitSha', 'ReadyStatus', 'PromptText', 'GeminiFullOutput'],
@@ -470,26 +470,26 @@ function testInstallReviewFixtureIsIdempotent() {
   const spreadsheet = makeFakeSpreadsheet({ ReviewQueue: rqSheet });
   ctx.SpreadsheetApp = makeFakeSpreadsheetApp({ 'sheet-1': spreadsheet });
   const before = rqSheet._rows.length;
-  const result = ctx.installReviewQueueFixture({ queueSheetId: 'sheet-1' });
+  const result = ctx.installReviewQueueFixture_({ queueSheetId: 'sheet-1' });
   check('reports already installed', result.ok === true && result.alreadyInstalled === true);
   check('row count unchanged', rqSheet._rows.length === before);
 }
 
 function testInstallLearningFixtureAppendsAFixtureRow() {
-  console.log('installLearningQueueFixture appends a TenantId=_fixture row a human can point a Flow test run at');
+  console.log('installLearningQueueFixture_ appends a TenantId=_fixture row a human can point a Flow test run at');
   const ctx = freshContext();
   const lqSheet = makeFakeSheet([
     ['Timestamp', 'Kind', 'TenantId', 'ReadyStatus', 'PromptText', 'GeminiFullOutput', 'ContextJson']
   ]);
   const spreadsheet = makeFakeSpreadsheet({ LearningQueue: lqSheet });
   ctx.SpreadsheetApp = makeFakeSpreadsheetApp({ 'sheet-1': spreadsheet });
-  const result = ctx.installLearningQueueFixture({ queueSheetId: 'sheet-1' });
+  const result = ctx.installLearningQueueFixture_({ queueSheetId: 'sheet-1' });
   check('reports ok, not already installed', result.ok === true && result.alreadyInstalled === false);
   check('a TenantId=_fixture row landed with ReadyStatus READY', lqSheet._rows.some((r) => r[2] === '_fixture' && r[3] === 'READY'));
 }
 
 function testInstallLearningFixtureIsIdempotent() {
-  console.log('installLearningQueueFixture never installs a second fixture row when one already exists');
+  console.log('installLearningQueueFixture_ never installs a second fixture row when one already exists');
   const ctx = freshContext();
   const lqSheet = makeFakeSheet([
     ['Timestamp', 'Kind', 'TenantId', 'ReadyStatus', 'PromptText', 'GeminiFullOutput', 'ContextJson'],
@@ -498,15 +498,15 @@ function testInstallLearningFixtureIsIdempotent() {
   const spreadsheet = makeFakeSpreadsheet({ LearningQueue: lqSheet });
   ctx.SpreadsheetApp = makeFakeSpreadsheetApp({ 'sheet-1': spreadsheet });
   const before = lqSheet._rows.length;
-  const result = ctx.installLearningQueueFixture({ queueSheetId: 'sheet-1' });
+  const result = ctx.installLearningQueueFixture_({ queueSheetId: 'sheet-1' });
   check('reports already installed', result.ok === true && result.alreadyInstalled === true);
   check('row count unchanged', lqSheet._rows.length === before);
 }
 
-// --- runReviewQueueCanary / runLearningQueueCanary ---------------------------
+// --- runReviewQueueCanary_ / runLearningQueueCanary_ ---------------------------
 
 function testReviewCanaryRunsEndToEndAndLeavesHarvestedRow() {
-  console.log('runReviewQueueCanary enqueues, self-answers, and harvests its own row end to end, landing HARVESTED');
+  console.log('runReviewQueueCanary_ enqueues, self-answers, and harvests its own row end to end, landing HARVESTED');
   const ctx = freshContext();
   const rqSheet = makeFakeSheet([
     ['Timestamp', 'Owner', 'Repo', 'Mode', 'CommitSha', 'ReadyStatus', 'PromptText', 'GeminiFullOutput']
@@ -514,14 +514,14 @@ function testReviewCanaryRunsEndToEndAndLeavesHarvestedRow() {
   const spreadsheet = makeFakeSpreadsheet({ ReviewQueue: rqSheet });
   ctx.SpreadsheetApp = makeFakeSpreadsheetApp({ 'sheet-1': spreadsheet });
   const github = makeFakeGithubForFinalize();
-  const result = ctx.runReviewQueueCanary({ ...BASE_DEPS, githubFactory: () => github, hubGithub: github, config: { queueSheetId: 'sheet-1', dryRunMode: 'true' } });
+  const result = ctx.runReviewQueueCanary_({ ...BASE_DEPS, githubFactory: () => github, hubGithub: github, config: { queueSheetId: 'sheet-1', dryRunMode: 'true' } });
   check('reports ok', result.ok === true);
   check('a HARVESTED canary row landed, targeting the hub\'s own repo', rqSheet._rows.some((r) => r[3] === 'canary' && r[5] === 'HARVESTED' && String(r[4]).startsWith('CANARY-')));
   check('the commitSha returned matches the row actually written', rqSheet._rows.some((r) => r[4] === result.commitSha));
 }
 
 function testReviewCanaryNeverCreatesARealIssueEvenLiveOffDryRun() {
-  console.log('runReviewQueueCanary never files a real issue even when dryRunMode would otherwise allow it (has_findings: false stops it first)');
+  console.log('runReviewQueueCanary_ never files a real issue even when dryRunMode would otherwise allow it (has_findings: false stops it first)');
   const ctx = freshContext();
   const rqSheet = makeFakeSheet([
     ['Timestamp', 'Owner', 'Repo', 'Mode', 'CommitSha', 'ReadyStatus', 'PromptText', 'GeminiFullOutput']
@@ -531,13 +531,13 @@ function testReviewCanaryNeverCreatesARealIssueEvenLiveOffDryRun() {
   const github = makeFakeGithubForFinalize();
   // dryRunMode explicitly 'false' - live mode - the canary must still never
   // reach github.issues.create.
-  const result = ctx.runReviewQueueCanary({ ...BASE_DEPS, githubFactory: () => github, hubGithub: github, config: { queueSheetId: 'sheet-1', dryRunMode: 'false', globalGithubToken: 'tok' } });
+  const result = ctx.runReviewQueueCanary_({ ...BASE_DEPS, githubFactory: () => github, hubGithub: github, config: { queueSheetId: 'sheet-1', dryRunMode: 'false', globalGithubToken: 'tok' } });
   check('reports ok', result.ok === true);
   check('no real issue was ever created', github.calls.issuesCreate.length === 0);
 }
 
 function testLearningCanaryRunsEndToEndAndLeavesHarvestedRow() {
-  console.log('runLearningQueueCanary enqueues, self-answers, and harvests its own row end to end, landing HARVESTED');
+  console.log('runLearningQueueCanary_ enqueues, self-answers, and harvests its own row end to end, landing HARVESTED');
   const ctx = freshContext();
   const lqSheet = makeFakeSheet([
     ['Timestamp', 'Kind', 'TenantId', 'ReadyStatus', 'PromptText', 'GeminiFullOutput', 'ContextJson']
@@ -545,7 +545,7 @@ function testLearningCanaryRunsEndToEndAndLeavesHarvestedRow() {
   const spreadsheet = makeFakeSpreadsheet({ LearningQueue: lqSheet });
   ctx.SpreadsheetApp = makeFakeSpreadsheetApp({ 'sheet-1': spreadsheet });
   const hubGithub = makeFakeGithubForFinalize();
-  const result = ctx.runLearningQueueCanary({ ...BASE_DEPS, githubFactory: () => hubGithub, hubGithub, config: { queueSheetId: 'sheet-1', dryRunMode: 'false', globalGithubToken: 'tok' } });
+  const result = ctx.runLearningQueueCanary_({ ...BASE_DEPS, githubFactory: () => hubGithub, hubGithub, config: { queueSheetId: 'sheet-1', dryRunMode: 'false', globalGithubToken: 'tok' } });
   check('reports ok', result.ok === true);
   check('a HARVESTED canary row landed with TenantId=canary', lqSheet._rows.some((r) => r[2] === 'canary' && r[3] === 'HARVESTED'));
   check('no real PR was ever opened, even in live mode - has_proposal:false stops it first', hubGithub.calls.createOrUpdateFileContents.length === 0);

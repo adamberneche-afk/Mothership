@@ -7,7 +7,7 @@
 // rotated together. They never were: KOS's heartbeat failed all 233 of its
 // runs between 2026-09-19 and 2026-10-31 without succeeding once, and its
 // watchdog reported that every week. The hub already reads each spoke's
-// commits and diff with its own credential (processRequest() below), so the
+// commits and diff with its own credential (processRequest_() below), so the
 // spokes never needed to call in at all. Pulling leaves one credential in
 // one place and no per-spoke setup.
 //
@@ -15,9 +15,9 @@
 // pollSpokesHunt()/pollSpokesRefactor() - the same three modes and the same
 // schedule shape call-hub.yml used). pollSpokes_() walks spokes.json and,
 // for each active spoke whose latest commit differs from the one it last
-// finished, calls processRequest() exactly as doPost() does. Nothing about
+// finished, calls processRequest_() exactly as doPost() does. Nothing about
 // review logic is duplicated: dedup by (commitSha, mode), dry-run, quota,
-// bot-commit skips and the ReviewQueue hand-off are all processRequest()'s.
+// bot-commit skips and the ReviewQueue hand-off are all processRequest_()'s.
 //
 // The watermark. SPOKE_POLL_LAST_<owner>/<repo>:<mode> holds the last
 // commit this poller saw through to a settled result, so an unchanged
@@ -43,7 +43,7 @@ function spokePollWatermarkKey_(owner, repo, mode) {
   return `${SPOKE_POLL_WATERMARK_PREFIX}${owner}/${repo}:${mode}`;
 }
 
-// A processRequest() result this commit doesn't need to be retried for.
+// A processRequest_() result this commit doesn't need to be retried for.
 function isSettledPollResult_(result) {
   const body = (result && result.body) || {};
   if (result && result.httpStatus === 200 && body.status === 'Queued') return true;
@@ -52,20 +52,20 @@ function isSettledPollResult_(result) {
 }
 
 // The testable core. `props` is a ScriptProperties-shaped store (watermarks
-// and the status record); everything else is processRequest()'s own deps.
+// and the status record); everything else is processRequest_()'s own deps.
 // Returns { mode, results: [{ owner, repo, outcome, detail }] }.
 function pollSpokes_(mode, deps) {
   const {
     githubFactory, hubGithub, base64Decode, config = {}, props,
     spokesOverride, tenantsOverride, now,
-    processRequestImpl = processRequest
+    processRequestImpl = processRequest_
   } = deps;
   if (SPOKE_POLL_MODES.indexOf(mode) === -1) throw new Error(`Unknown poll mode: ${mode}`);
 
   const hubOwner = config.hubOwner || DEFAULT_HUB_OWNER;
   const hubRepo = config.hubRepo || DEFAULT_HUB_REPO;
   // Read both registries once per run and hand them to every
-  // processRequest() call, instead of refetching them per spoke.
+  // processRequest_() call, instead of refetching them per spoke.
   const spokes = spokesOverride || safeGetJsonArrayFromHub(hubGithub, base64Decode, hubOwner, hubRepo, SPOKES_REGISTRY_PATH);
   const tenants = tenantsOverride || safeGetJsonArrayFromHub(hubGithub, base64Decode, hubOwner, hubRepo, TENANTS_REGISTRY_PATH);
 
@@ -94,7 +94,7 @@ function pollSpokes_(mode, deps) {
         return;
       }
       // The poller runs inside the hub, so it supplies the tenant's own key
-      // rather than asking processRequest() to skip its caller check.
+      // rather than asking processRequest_() to skip its caller check.
       const callerKey = tenant ? resolveSecretRef(tenant.callerKeyRef, config.scriptProperties) : null;
       const result = processRequestImpl({ owner, repo, mode, callerKey }, {
         ...deps, spokesOverride: spokes, tenantsOverride: tenants, now
@@ -118,7 +118,7 @@ function pollSpokes_(mode, deps) {
 
 // Same dependency wiring as doPost() (Code.js), for a call with no request.
 function buildHubDeps_() {
-  const config = loadConfig();
+  const config = loadConfig_();
   const props = PropertiesService.getScriptProperties();
   config.scriptProperties = props;
   return {
@@ -146,12 +146,13 @@ function runSpokePoll_(mode) {
   }
 }
 
-function pollSpokesDebug() { return runSpokePoll_('debug'); }
-function pollSpokesHunt() { return runSpokePoll_('hunt'); }
-function pollSpokesRefactor() { return runSpokePoll_('refactor'); }
+function pollSpokesDebug(e) { requireTriggerOrOwner_(e); return runSpokePoll_('debug'); }
+function pollSpokesHunt(e) { requireTriggerOrOwner_(e); return runSpokePoll_('hunt'); }
+function pollSpokesRefactor(e) { requireTriggerOrOwner_(e); return runSpokePoll_('refactor'); }
 
 // What the last run did, per spoke - run from the editor's function picker.
 function showSpokePollStatus() {
+  requireOwner_();
   const raw = PropertiesService.getScriptProperties().getProperty(SPOKE_POLL_STATUS_KEY);
   Logger.log(raw ? raw : '[SpokePoller] No poll has run yet. Run installSpokePollerTriggers(), then pollSpokesDebug() once by hand.');
   return raw ? JSON.parse(raw) : null;
@@ -164,6 +165,11 @@ function showSpokePollStatus() {
 // minutes: an unchanged spoke is one cheap call, but nothing is gained by
 // checking a repo that commits a few times a day more often than that.
 function installSpokePollerTriggers() {
+  requireOwner_();
+  return installSpokePollerTriggers_();
+}
+
+function installSpokePollerTriggers_() {
   const existing = ScriptApp.getProjectTriggers().map((t) => t.getHandlerFunction());
   const installed = [];
   if (existing.indexOf('pollSpokesDebug') === -1) {
