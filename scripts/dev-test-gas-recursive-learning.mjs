@@ -1,8 +1,8 @@
 // Local verification harness for gas/recursive_learning.js's
-// runRecursiveLearning() and finalizeLearningResult_() - the Apps Script
+// runRecursiveLearning_() and finalizeLearningResult_() - the Apps Script
 // port of api/recursive_learning.js, now split into an enqueue half
-// (runRecursiveLearning, called from doPost on its monthly schedule) and a
-// finalize half (finalizeLearningResult_, called by harvestLearningResults()
+// (runRecursiveLearning_, called from doPost on its monthly schedule) and a
+// finalize half (finalizeLearningResult_, called by harvestLearningResults_()
 // once a human-built Workspace Studio Flow has answered - see
 // gas/review_queue.js's header comment for the full mechanics). Same
 // rationale as dev-test-gas-handler.mjs - loaded via the same vm-based
@@ -13,7 +13,7 @@
 import { loadGasGlobals } from './gas-test-harness.mjs';
 import { makeFakeSheet } from './gas-sheet-fakes.mjs';
 
-const { runRecursiveLearning, finalizeLearningResult_ } = loadGasGlobals('constants.js', 'github.js', 'review_queue.js', 'recursive_learning.js');
+const { runRecursiveLearning_, finalizeLearningResult_ } = loadGasGlobals('constants.js', 'github.js', 'review_queue.js', 'recursive_learning.js');
 
 let failures = 0;
 
@@ -125,23 +125,23 @@ const NO_PROPOSAL_JSON = JSON.stringify({
 
 const BASE_DEPS = { base64Encode: b64, base64Decode: unb64 };
 
-// --- Enqueue half: runRecursiveLearning() only queues, never answers -------
+// --- Enqueue half: runRecursiveLearning_() only queues, never answers -------
 
 function testNoSpokesRegisteredSkips() {
   console.log('No registered spokes skips without queuing anything');
   const github = makeFakeGithub({ spokesRegistry: [] });
   const sheet = makeFakeSheet();
-  const { body } = runRecursiveLearning({}, { ...BASE_DEPS, githubFactory: makeFakeGithubFactory(github), hubGithub: github, learningQueueSheet: sheet, dryRunOverride: true, hubOwner: 'hub-owner', hubRepo: 'hub-repo' });
+  const { body } = runRecursiveLearning_({}, { ...BASE_DEPS, githubFactory: makeFakeGithubFactory(github), hubGithub: github, learningQueueSheet: sheet, dryRunOverride: true, hubOwner: 'hub-owner', hubRepo: 'hub-repo' });
   check('status is Skipped', body.status === 'Skipped');
   check('reason mentions no spokes', /no spokes/i.test(body.reason || ''));
   check('nothing was queued', sheet._rows.length === 0);
 }
 
 function testQueuesOneRowPerTenant() {
-  console.log('runRecursiveLearning() queues one LearningQueue row per tenant, status Queued in the response');
+  console.log('runRecursiveLearning_() queues one LearningQueue row per tenant, status Queued in the response');
   const github = makeFakeGithub({ spokesRegistry: ONE_SPOKE, perSpokeFiles: SPOKE_FILES });
   const sheet = makeFakeSheet();
-  const { body } = runRecursiveLearning({}, { ...BASE_DEPS, githubFactory: makeFakeGithubFactory(github), hubGithub: github, learningQueueSheet: sheet, dryRunOverride: true, hubOwner: 'hub-owner', hubRepo: 'hub-repo' });
+  const { body } = runRecursiveLearning_({}, { ...BASE_DEPS, githubFactory: makeFakeGithubFactory(github), hubGithub: github, learningQueueSheet: sheet, dryRunOverride: true, hubOwner: 'hub-owner', hubRepo: 'hub-repo' });
   check('status is Completed (the aggregate wrapper)', body.status === 'Completed');
   check('the one tenant result is Queued', body.results[0]?.status === 'Queued');
   check('exactly one row was queued for the tenant', sheet._rows.filter(r => r[1] === 'tenant').length === 1);
@@ -160,7 +160,7 @@ function testPromptIncludesNegativeMaintainerFeedbackSummary() {
   };
   const github = makeFakeGithub({ spokesRegistry: ONE_SPOKE, perSpokeFiles: filesWithFeedback });
   const sheet = makeFakeSheet();
-  runRecursiveLearning({}, { ...BASE_DEPS, githubFactory: makeFakeGithubFactory(github), hubGithub: github, learningQueueSheet: sheet, dryRunOverride: true, hubOwner: 'hub-owner', hubRepo: 'hub-repo' });
+  runRecursiveLearning_({}, { ...BASE_DEPS, githubFactory: makeFakeGithubFactory(github), hubGithub: github, learningQueueSheet: sheet, dryRunOverride: true, hubOwner: 'hub-owner', hubRepo: 'hub-repo' });
   const prompt = queuedLearningRows(sheet).find(r => r.kind === 'tenant').promptText;
   check('prompt mentions MAINTAINER FEEDBACK', /MAINTAINER FEEDBACK/.test(prompt));
   check('prompt names the real negative-feedback count (1 of the 2 logged decisions)', /1 of the last 2 decisions received negative maintainer feedback/.test(prompt));
@@ -170,7 +170,7 @@ function testPromptSaysNoneWhenNoNegativeFeedbackExists() {
   console.log('the queued prompt says "none" when no decision has received negative maintainer feedback');
   const github = makeFakeGithub({ spokesRegistry: ONE_SPOKE, perSpokeFiles: SPOKE_FILES });
   const sheet = makeFakeSheet();
-  runRecursiveLearning({}, { ...BASE_DEPS, githubFactory: makeFakeGithubFactory(github), hubGithub: github, learningQueueSheet: sheet, dryRunOverride: true, hubOwner: 'hub-owner', hubRepo: 'hub-repo' });
+  runRecursiveLearning_({}, { ...BASE_DEPS, githubFactory: makeFakeGithubFactory(github), hubGithub: github, learningQueueSheet: sheet, dryRunOverride: true, hubOwner: 'hub-owner', hubRepo: 'hub-repo' });
   const prompt = queuedLearningRows(sheet).find(r => r.kind === 'tenant').promptText;
   check('prompt says none received negative maintainer feedback', /none of the last decisions received negative maintainer feedback/.test(prompt));
 }
@@ -307,7 +307,7 @@ function testTwoTenantsGetTwoIndependentQueuedPromptsNeverPooled() {
   const hubGithub = makeFakeHubGithubForTenancy();
   const sheet = makeFakeSheet();
   const scriptProperties = { getProperty: (key) => ({ ACME_TEST_TOKEN: 'acme-secret-token', GLOBEX_TEST_TOKEN: 'globex-secret-token' }[key] || null) };
-  runRecursiveLearning({}, {
+  runRecursiveLearning_({}, {
     ...BASE_DEPS, githubFactory, hubGithub, learningQueueSheet: sheet, dryRunOverride: true, config: { scriptProperties },
     hubOwner: 'hub-owner', hubRepo: 'hub-repo',
     spokesOverride: TWO_TENANT_SPOKES, tenantsOverride: TWO_TENANTS
@@ -348,7 +348,7 @@ function testTenantCredentialResolutionUsesTheRightTokenAtEnqueueTime() {
   const hubGithub = makeFakeHubGithubForTenancy();
   const sheet = makeFakeSheet();
   const scriptProperties = { getProperty: (key) => ({ ACME_TEST_TOKEN: 'acme-secret-token', GLOBEX_TEST_TOKEN: 'globex-secret-token' }[key] || null) };
-  runRecursiveLearning({}, {
+  runRecursiveLearning_({}, {
     ...BASE_DEPS, githubFactory: factory, hubGithub, learningQueueSheet: sheet, dryRunOverride: true, config: { scriptProperties },
     hubOwner: 'hub-owner', hubRepo: 'hub-repo',
     spokesOverride: TWO_TENANT_SPOKES, tenantsOverride: TWO_TENANTS
@@ -365,7 +365,7 @@ function testTenantWithUnresolvableCredentialIsHardSkippedNeverFallsBackToGlobal
   // Deliberately no ACME_TEST_TOKEN - simulates a misconfigured/revoked
   // credential ref for a tenant that DOES exist in the registry.
   const scriptProperties = { getProperty: (key) => ({ GLOBEX_TEST_TOKEN: 'globex-secret-token' }[key] || null) };
-  const { body } = runRecursiveLearning({}, {
+  const { body } = runRecursiveLearning_({}, {
     ...BASE_DEPS, githubFactory: factory, hubGithub, learningQueueSheet: sheet, dryRunOverride: true,
     config: { scriptProperties, globalGithubToken: 'the-global-token' },
     hubOwner: 'hub-owner', hubRepo: 'hub-repo',
@@ -439,7 +439,7 @@ function testOptedOutSpokeNeverAppearsInSharedPoolQueueOrCountsTowardEvidence() 
     ...SHARED_POOL_TWO_TENANT_SPOKES,
     { tenantId: 'someco', owner: 'someco-org', repo: 'someco-repo', addedAt: '2026-08-13T00:00:00Z', status: 'active' } // no shareLearnings - opted out
   ];
-  const { body } = runRecursiveLearning({}, {
+  const { body } = runRecursiveLearning_({}, {
     ...BASE_DEPS, githubFactory, hubGithub, learningQueueSheet: sheet, dryRunOverride: true, config: { scriptProperties: SCRIPT_PROPERTIES_TWO_TENANT },
     hubOwner: 'hub-owner', hubRepo: 'hub-repo',
     spokesOverride: spokesWithOneOptedOut, tenantsOverride: TWO_TENANTS
@@ -458,7 +458,7 @@ function testTwoDistinctTenantsClearsEvidenceBar() {
   });
   const hubGithub = makeFakeHubGithubForTenancy();
   const sheet = makeFakeSheet();
-  const { body } = runRecursiveLearning({}, {
+  const { body } = runRecursiveLearning_({}, {
     ...BASE_DEPS, githubFactory, hubGithub, learningQueueSheet: sheet, dryRunOverride: true, config: { scriptProperties: SCRIPT_PROPERTIES_TWO_TENANT },
     hubOwner: 'hub-owner', hubRepo: 'hub-repo',
     spokesOverride: SHARED_POOL_TWO_TENANT_SPOKES, tenantsOverride: TWO_TENANTS
@@ -471,7 +471,7 @@ function testThreeDistinctReposSameTenantClearsEvidenceBar() {
   const githubFactory = makeSharedPoolGithubFactory({ 'acme-secret-token': makeFakeSpokeGithub({}) });
   const hubGithub = makeFakeHubGithubForTenancy();
   const sheet = makeFakeSheet();
-  const { body } = runRecursiveLearning({}, {
+  const { body } = runRecursiveLearning_({}, {
     ...BASE_DEPS, githubFactory, hubGithub, learningQueueSheet: sheet, dryRunOverride: true, config: { scriptProperties: SCRIPT_PROPERTIES_ACME_ONLY },
     hubOwner: 'hub-owner', hubRepo: 'hub-repo',
     spokesOverride: THREE_SAME_TENANT_SPOKES, tenantsOverride: ACME_ONLY_TENANT
@@ -485,7 +485,7 @@ function testBelowBarSkipsStructurallyWithoutQueuingForSharedPool() {
   const hubGithub = makeFakeHubGithubForTenancy();
   const sheet = makeFakeSheet();
   const twoSameTenantSpokes = THREE_SAME_TENANT_SPOKES.slice(0, 2);
-  const { body } = runRecursiveLearning({}, {
+  const { body } = runRecursiveLearning_({}, {
     ...BASE_DEPS, githubFactory, hubGithub, learningQueueSheet: sheet, dryRunOverride: true, config: { scriptProperties: SCRIPT_PROPERTIES_ACME_ONLY },
     hubOwner: 'hub-owner', hubRepo: 'hub-repo',
     spokesOverride: twoSameTenantSpokes, tenantsOverride: ACME_ONLY_TENANT
@@ -527,7 +527,7 @@ function testSharedPoolQueuedPromptUsesAnonymizedLabelsNotRealNames() {
   });
   const hubGithub = makeFakeHubGithubForTenancy();
   const sheet = makeFakeSheet();
-  runRecursiveLearning({}, {
+  runRecursiveLearning_({}, {
     ...BASE_DEPS, githubFactory, hubGithub, learningQueueSheet: sheet, dryRunOverride: true, config: { scriptProperties: SCRIPT_PROPERTIES_TWO_TENANT },
     hubOwner: 'hub-owner', hubRepo: 'hub-repo',
     spokesOverride: SHARED_POOL_TWO_TENANT_SPOKES, tenantsOverride: TWO_TENANTS
@@ -547,7 +547,7 @@ function testAcceptedSharedProposalOpensPRWithRealNames() {
   const hubGithub = makeFakeHubGithubForTenancy();
   const sheet = makeFakeSheet();
   // Enqueue for real, to get the exact persisted ContextJson this pass would produce.
-  runRecursiveLearning({}, {
+  runRecursiveLearning_({}, {
     ...BASE_DEPS, githubFactory, hubGithub, learningQueueSheet: sheet, dryRunOverride: false, config: { scriptProperties: SCRIPT_PROPERTIES_TWO_TENANT },
     hubOwner: 'hub-owner', hubRepo: 'hub-repo',
     spokesOverride: SHARED_POOL_TWO_TENANT_SPOKES, tenantsOverride: TWO_TENANTS
@@ -574,7 +574,7 @@ function testOptedInSpokeStillRunsInItsOwnTenantsPrivatePassToo() {
   });
   const hubGithub = makeFakeHubGithubForTenancy();
   const sheet = makeFakeSheet();
-  const { body } = runRecursiveLearning({}, {
+  const { body } = runRecursiveLearning_({}, {
     ...BASE_DEPS, githubFactory, hubGithub, learningQueueSheet: sheet, dryRunOverride: true, config: { scriptProperties: SCRIPT_PROPERTIES_TWO_TENANT },
     hubOwner: 'hub-owner', hubRepo: 'hub-repo',
     spokesOverride: SHARED_POOL_TWO_TENANT_SPOKES, tenantsOverride: TWO_TENANTS

@@ -28,11 +28,11 @@
 //      Gemini" step, not a `chat/completions` HTTP call. See
 //      review_queue.js's header comment for the full why (this deployment
 //      target has GCP disabled account-wide, so no AI API key can even be
-//      issued) and the exact hand-off mechanics. processRequest() below
+//      issued) and the exact hand-off mechanics. processRequest_() below
 //      does everything through the quota gate exactly as before, then
 //      enqueues instead of calling an AI endpoint; finalizeReviewResult_()
 //      is the rest of the original logic (validation, dry-run/rate-cap,
-//      decision-log, issue creation), now run by harvestReviewResults()
+//      decision-log, issue creation), now run by harvestReviewResults_()
 //      once a Flow has actually answered.
 
 const MAX_DIFF_CHARS = 12000;
@@ -101,8 +101,8 @@ function safeGetJsonArrayFromHub(hubGithub, base64Decode, hubOwner, hubRepo, pat
 // feature. Once the gas/ deployment went live with "Anyone" access, that
 // same fallback meant any caller on the internet could name an arbitrary
 // owner/repo and have this hub fetch it with GLOBAL_GITHUB_TOKEN - see
-// processRequest()'s own tenant-resolution comment for the caller-facing
-// half of this fix. Returning null here lets processRequest() reject an
+// processRequest_()'s own tenant-resolution comment for the caller-facing
+// half of this fix. Returning null here lets processRequest_() reject an
 // unmatched spoke outright instead of silently treating it as "default".
 function resolveTenantIdForSpoke(owner, repo, spokes) {
   const match = spokes.find(s => s && s.owner === owner && s.repo === repo);
@@ -237,7 +237,7 @@ function countReviewsThisMonth(hubGithub, base64Decode, hubOwner, hubRepo, tenan
   return entries.filter(e => e && e.eventType === 'review_run' && new Date(e.timestamp) >= monthStart).length;
 }
 
-// Shared by both halves of the split this file now has: processRequest()
+// Shared by both halves of the split this file now has: processRequest_()
 // (enqueue time - needs a github client scoped to the right tenant/spoke
 // credential to fetch context/diff) and finalizeReviewResult_() (harvest
 // time - needs the SAME resolution again, re-derived fresh rather than
@@ -276,7 +276,7 @@ function resolveTenantAndGithub_(owner, repo, {
 // `hubGithub` is a SEPARATE, already-constructed client scoped to the hub's
 // own repo/token - see api/autonomous_agent.js's header comment for why a
 // tenant's own credential can't be reused for usage-log/registry reads.
-function processRequest(reqBody, {
+function processRequest_(reqBody, {
   githubFactory,
   hubGithub,
   base64Encode,
@@ -548,7 +548,7 @@ function processRequest(reqBody, {
   // Workspace Studio Flow's own native inference step to answer, and
   // respond immediately - the real outcome (an issue filed, a decision
   // logged) surfaces later via finalizeReviewResult_(), once
-  // harvestReviewResults() picks up this row's answer.
+  // harvestReviewResults_() picks up this row's answer.
   const sheet = reviewQueueSheet || (() => {
     const ss = openQueueSpreadsheet_(config);
     return ss ? ensureQueueTab_(ss, QUEUE_TAB_REVIEW, RQ_HEADERS) : null;
@@ -569,14 +569,14 @@ function processRequest(reqBody, {
       status: 'Queued',
       reason: queued.alreadyQueued
         ? 'Already queued, waiting on the Studio Flow to answer this row'
-        : 'Queued for native Workspace inference - a human-built Studio Flow answers ReviewQueue rows on its own schedule; harvestReviewResults() files the decision once one exists',
+        : 'Queued for native Workspace inference - a human-built Studio Flow answers ReviewQueue rows on its own schedule; harvestReviewResults_() files the decision once one exists',
       dryRun
     }
   };
 }
 
-// finalizeReviewResult_ - the back half of the original inline processRequest()
-// logic, run once a Studio Flow has actually answered (harvestReviewResults(),
+// finalizeReviewResult_ - the back half of the original inline processRequest_()
+// logic, run once a Studio Flow has actually answered (harvestReviewResults_(),
 // review_queue.js). Re-resolves the tenant/github client fresh from
 // {owner, repo} (resolveTenantAndGithub_'s own comment explains why) rather
 // than trusting anything persisted at enqueue time. Same validation
@@ -601,7 +601,7 @@ function finalizeReviewResult_({ owner, repo, mode, commitSha, rawContent }, {
   const recordUsage = (eventType, extra = {}) =>
     recordUsageEvent(hubGithub, base64Encode, base64Decode, hubOwner, hubRepo, { tenantId, timestamp: new Date().toISOString(), eventType, mode, owner, repo, ...extra });
 
-  // The actual cost-incurring event the quota gate (processRequest(),
+  // The actual cost-incurring event the quota gate (processRequest_(),
   // enqueue time) protects against overrunning - recorded now that a real
   // answer exists. No `usage` field, unlike the old inline chat/completions
   // call - a native Workspace Flow step hands back only the text it wrote

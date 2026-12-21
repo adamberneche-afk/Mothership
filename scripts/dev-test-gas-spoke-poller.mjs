@@ -2,7 +2,7 @@
 // replaces each spoke's call-hub.yml heartbeat. Covers the watermark rules
 // (advance only on a settled result), per-spoke isolation, inactive spokes,
 // the status record, trigger installation, the overlap lock, and one
-// end-to-end run through the real processRequest() with a tenant that
+// end-to-end run through the real processRequest_() with a tenant that
 // requires a caller key - the exact gate the old heartbeat never got past.
 //
 // Usage: node scripts/dev-test-gas-spoke-poller.mjs
@@ -87,13 +87,13 @@ function testNewCommitQueuedAdvancesWatermark() {
   const github = makeSpokeGithub({ 'o/a': 'sha-a1', 'o/b': 'sha-b1' });
   const impl = stubProcess(() => ({ status: 'Queued' }));
   const r1 = ctx.pollSpokes_('debug', baseDeps(github, props, { processRequestImpl: impl }));
-  check('both spokes were handed to processRequest', impl.calls.length === 2);
+  check('both spokes were handed to processRequest_', impl.calls.length === 2);
   check('each call carried owner/repo/mode', impl.calls[0].owner === 'o' && impl.calls[0].repo === 'a' && impl.calls[0].mode === 'debug');
   check('both settled', r1.results.every((r) => r.outcome === 'settled'));
   check('watermark for o/a:debug is the commit', props.getProperty('SPOKE_POLL_LAST_o/a:debug') === 'sha-a1');
 
   const r2 = ctx.pollSpokes_('debug', baseDeps(github, props, { processRequestImpl: impl }));
-  check('second run made no new processRequest calls', impl.calls.length === 2);
+  check('second run made no new processRequest_ calls', impl.calls.length === 2);
   check('second run reports both unchanged', r2.results.every((r) => r.outcome === 'unchanged'));
 }
 
@@ -128,11 +128,11 @@ function testUnsettledResultIsRetried() {
   check('the retry detail carries the reason', /No queue spreadsheet/.test(r1.results[0].detail));
   check('no watermark written', props.getProperty('SPOKE_POLL_LAST_o/a:debug') === null);
   ctx.pollSpokes_('debug', baseDeps(github, props, { processRequestImpl: impl }));
-  check('the next run called processRequest again', impl.calls.length === 4);
+  check('the next run called processRequest_ again', impl.calls.length === 4);
 }
 
 function testNon200IsRetried() {
-  console.log('a 401/403/500 from processRequest is never treated as settled');
+  console.log('a 401/403/500 from processRequest_ is never treated as settled');
   const ctx = freshContext();
   const props = makeProps();
   const github = makeSpokeGithub({ 'o/a': 'sha-a1', 'o/b': 'sha-b1' });
@@ -186,11 +186,11 @@ function testUnknownModeThrows() {
   check('throws Unknown poll mode', threw);
 }
 
-// End to end through the real processRequest(): a tenant that requires a
+// End to end through the real processRequest_(): a tenant that requires a
 // caller key. The poller must supply it - this is the gate every spoke's
 // heartbeat failed for six weeks because its copy of the key was never set.
 function testEndToEndPassesCallerKeyGate() {
-  console.log('end to end with the real processRequest(): the poller passes a required caller key and queues a review');
+  console.log('end to end with the real processRequest_(): the poller passes a required caller key and queues a review');
   const ctx = freshContext();
   const props = makeProps({ TEST_CALLER_KEY: 'k-123' });
   const sheet = makeFakeSheet();
@@ -220,14 +220,14 @@ function testEndToEndPassesCallerKeyGate() {
   check('the watermark advanced', props.getProperty('SPOKE_POLL_LAST_o/a:debug') === 'sha-real');
 
   // And the gate is real: send the wrong key through the same path and
-  // processRequest() refuses it, which the poller records as a retry.
+  // processRequest_() refuses it, which the poller records as a retry.
   const wrongProps = makeProps({ TEST_CALLER_KEY: 'k-123' });
   const r2 = ctx.pollSpokes_('debug', {
     githubFactory: () => spokeGithub, hubGithub, base64Encode: b64, base64Decode: unb64,
     config: { scriptProperties: wrongProps }, props: wrongProps,
     spokesOverride: [SPOKES[0]], tenantsOverride: tenants,
     reviewQueueSheet: makeFakeSheet(), dryRunOverride: true,
-    processRequestImpl: (req, deps) => ctx.processRequest({ ...req, callerKey: 'wrong' }, deps)
+    processRequestImpl: (req, deps) => ctx.processRequest_({ ...req, callerKey: 'wrong' }, deps)
   });
   check('a wrong key is a retry, not settled', r2.results[0].outcome === 'retry' && /^401/.test(r2.results[0].detail));
 }

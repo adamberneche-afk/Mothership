@@ -21,7 +21,7 @@
 // spreadsheet this Script Property points at).
 //
 // The hand-off, one row at a time:
-//   1. processRequest()/runRecursiveLearning() build a prompt exactly as
+//   1. processRequest_()/runRecursiveLearning_() build a prompt exactly as
 //      before (same context-gathering, same skip logic, same quota gate),
 //      then enqueueReviewRow_()/enqueueLearningRow_() write one flat row
 //      with ReadyStatus = "READY" instead of calling an AI endpoint
@@ -33,10 +33,10 @@
 //      the raw response into GeminiFullOutput + ReadyStatus = "EVALUATED".
 //      Nothing in this repo can build that Flow - Studio/Flow has no
 //      deploy API, the same constraint cas-ccps hit.
-//   3. harvestReviewResults()/harvestLearningResults(), installed on a
+//   3. harvestReviewResults_()/harvestLearningResults_(), installed on a
 //      time-based trigger (installReviewQueueTriggers()), pick up
 //      EVALUATED rows and run the exact same validation/dry-run/rate-cap/
-//      decision-log/issue-or-PR logic processRequest()/runRecursiveLearning()
+//      decision-log/issue-or-PR logic processRequest_()/runRecursiveLearning_()
 //      always had - finalizeReviewResult_()/finalizeLearningResult_() in
 //      their own files, just moved to run once a real answer exists,
 //      instead of inline in the same HTTP request that queued it.
@@ -50,7 +50,7 @@
 // Studio's own run log shows "Run Completed" in green even when a step
 // matched zero rows or a lookup failed silently - confirmed the hard way
 // building cas-ccps's Flow 2 (see that repo's meta/FLOW_INVENTORY.md).
-// checkReviewQueueLiveness/checkLearningQueueLiveness below are this
+// checkReviewQueueLiveness_/checkLearningQueueLiveness_ below are this
 // project's version of the same backstop cas-ccps's checkFlow2Liveness()
 // provides: distinguishes "no Flow has ever answered" from "the Flow is
 // slow" from "the Flow is erroring" - something a green Studio checkmark
@@ -68,14 +68,14 @@ const RQ = {
   COMMIT_SHA: 4,
   READY_STATUS: 5,        // READY -> EVALUATED -> HARVESTED
                            // (or ERROR_EMPTY_OUTPUT / ERROR_HARVEST_FAILED)
-  PROMPT_TEXT: 6,          // written by processRequest(); Studio's Extract
+  PROMPT_TEXT: 6,          // written by processRequest_(); Studio's Extract
                            // step reads this via @trigger.PromptText
   GEMINI_FULL_OUTPUT: 7    // written by the Studio Flow's own Ask Gemini step
 };
 const RQ_HEADERS = ['Timestamp', 'Owner', 'Repo', 'Mode', 'CommitSha', 'ReadyStatus', 'PromptText', 'GeminiFullOutput'];
 
 // LearningQueue columns (0-based) - one row per tenant pass, or the shared
-// pool pass, per monthly runRecursiveLearning() invocation. Kind
+// pool pass, per monthly runRecursiveLearning_() invocation. Kind
 // distinguishes them since they use different prompts/evidence rules (see
 // recursive_learning.js) even though both harvest the same way.
 const LQ = {
@@ -178,7 +178,7 @@ function enqueueReviewRow_(sheet, { owner, repo, mode, commitSha, promptText }) 
   return { alreadyQueued: false };
 }
 
-// No dedup here, unlike enqueueReviewRow_ - runRecursiveLearning() only
+// No dedup here, unlike enqueueReviewRow_ - runRecursiveLearning_() only
 // ever enqueues once per tenant/pool per invocation (it's the caller's own
 // loop, not a retried external POST), so a duplicate-suppression key would
 // just be dead code guarding against a case that can't happen this way.
@@ -186,11 +186,11 @@ function enqueueLearningRow_(sheet, { kind, tenantId, promptText, contextJson })
   sheet.appendRow([new Date(), kind, tenantId, 'READY', promptText, '', contextJson || '']);
 }
 
-// harvestReviewResults - the DI-testable core. Real Apps Script triggers
+// harvestReviewResults_ - the DI-testable core. Real Apps Script triggers
 // call zero-argument functions, so this is wrapped by runHarvestReviewResults()
 // below (Code.js's own doPost/deps-construction convention) for the actual
 // installed trigger handler.
-function harvestReviewResults(deps) {
+function harvestReviewResults_(deps) {
   const ss = openQueueSpreadsheet_(deps.config);
   if (!ss) {
     Logger.log('[ReviewQueue] QUEUE_SHEET_ID not configured - nothing to harvest.');
@@ -229,7 +229,7 @@ function harvestReviewResults(deps) {
   return { harvested };
 }
 
-function harvestLearningResults(deps) {
+function harvestLearningResults_(deps) {
   const ss = openQueueSpreadsheet_(deps.config);
   if (!ss) {
     Logger.log('[LearningQueue] QUEUE_SHEET_ID not configured - nothing to harvest.');
@@ -273,7 +273,7 @@ const LIVENESS_ZERO_REPORT = { ready: 0, answered: 0, everAnswered: false, oldes
 // FIX (found by reviewing KOS's own cas-ccps Flow-doctrine tooling, not a
 // live incident here yet): a Flow's "update row" step can write
 // GeminiFullOutput and forget to also set ReadyStatus = "EVALUATED" in
-// that same step - harvestReviewResults()/harvestLearningResults() only
+// that same step - harvestReviewResults_()/harvestLearningResults_() only
 // ever scan for ReadyStatus === "EVALUATED" (see their own loops above),
 // so a row with real output sitting right there, still at "READY", is
 // never picked up - forever. This function used to count any row with
@@ -313,14 +313,14 @@ function checkQueueLiveness_(sheet, statusColIdx, outputColIdx, timestampColIdx)
   return report;
 }
 
-function checkReviewQueueLiveness(config) {
+function checkReviewQueueLiveness_(config) {
   const ss = openQueueSpreadsheet_(config);
   if (!ss) return { ...LIVENESS_ZERO_REPORT };
   const sheet = ensureQueueTab_(ss, QUEUE_TAB_REVIEW, RQ_HEADERS);
   return checkQueueLiveness_(sheet, RQ.READY_STATUS, RQ.GEMINI_FULL_OUTPUT, RQ.TIMESTAMP);
 }
 
-function checkLearningQueueLiveness(config) {
+function checkLearningQueueLiveness_(config) {
   const ss = openQueueSpreadsheet_(config);
   if (!ss) return { ...LIVENESS_ZERO_REPORT };
   const sheet = ensureQueueTab_(ss, QUEUE_TAB_LEARNING, LQ_HEADERS);
@@ -354,14 +354,14 @@ function checkQueueBinding_(sheet, expectedHeaders) {
   return { ok: missing.length === 0 && mismatched.length === 0 && extra.length === 0, missing, mismatched, extra };
 }
 
-function checkReviewQueueBinding(config) {
+function checkReviewQueueBinding_(config) {
   const ss = openQueueSpreadsheet_(config);
   if (!ss) return { ok: false, missing: RQ_HEADERS.slice(), mismatched: [], extra: [], reason: 'No queue spreadsheet configured' };
   const sheet = ensureQueueTab_(ss, QUEUE_TAB_REVIEW, RQ_HEADERS);
   return checkQueueBinding_(sheet, RQ_HEADERS);
 }
 
-function checkLearningQueueBinding(config) {
+function checkLearningQueueBinding_(config) {
   const ss = openQueueSpreadsheet_(config);
   if (!ss) return { ok: false, missing: LQ_HEADERS.slice(), mismatched: [], extra: [], reason: 'No queue spreadsheet configured' };
   const sheet = ensureQueueTab_(ss, QUEUE_TAB_LEARNING, LQ_HEADERS);
@@ -374,7 +374,7 @@ function checkLearningQueueBinding(config) {
 // idempotently whether one is already installed.
 const FIXTURE_MARKER = '_fixture';
 
-// installReviewQueueFixture/installLearningQueueFixture - installable
+// installReviewQueueFixture_/installLearningQueueFixture_ - installable
 // known-good test data, so a human building a Flow against this sheet has
 // something to point its first test run at without waiting for real
 // call-hub.yml traffic or a monthly recursive-learning run. Idempotent:
@@ -384,13 +384,13 @@ const FIXTURE_MARKER = '_fixture';
 // Repo = "_fixture"/"_fixture" isn't a real GitHub repo, so even a
 // has_findings: true answer on a live (non-dry-run) deployment fails at
 // github.issues.create with a 404 - not wrapped in its own try/catch inside
-// finalizeReviewResult_, but harvestReviewResults()'s own per-row try/catch
+// finalizeReviewResult_, but harvestReviewResults_()'s own per-row try/catch
 // (see above) still catches it, marks the row ERROR_HARVEST_FAILED, and
 // nothing else happens: no crash, no real issue, just a row a human needs
 // to glance at. Accepted as-is rather than adding a second guard layer -
 // testing a Flow against a live deployment without ever trying dry-run
 // first is already the unusual, higher-risk path.
-function installReviewQueueFixture(config) {
+function installReviewQueueFixture_(config) {
   const ss = openQueueSpreadsheet_(config);
   if (!ss) return { ok: false, reason: 'No queue spreadsheet available' };
   const sheet = ensureQueueTab_(ss, QUEUE_TAB_REVIEW, RQ_HEADERS);
@@ -402,10 +402,10 @@ function installReviewQueueFixture(config) {
     }
   }
 
-  const promptText = 'This is a fixture row installed by installReviewQueueFixture(), not a real review request. ' +
+  const promptText = 'This is a fixture row installed by installReviewQueueFixture_(), not a real review request. ' +
     'Point a Flow you are building/testing at this row: it has a stable Owner/Repo ("_fixture"/"_fixture") to find, ' +
     'and answering it is safe to experiment with - this deployment can never file a real issue against an owner/repo ' +
-    'that does not exist on GitHub (see installReviewQueueFixture\'s own comment in review_queue.js). Write your test ' +
+    'that does not exist on GitHub (see installReviewQueueFixture_\'s own comment in review_queue.js). Write your test ' +
     'answer as JSON into GeminiFullOutput, e.g. {"has_findings": false}, and set ReadyStatus to EVALUATED.';
   enqueueReviewRow_(sheet, { owner: FIXTURE_MARKER, repo: FIXTURE_MARKER, mode: 'fixture', commitSha: FIXTURE_MARKER, promptText });
   return { ok: true, alreadyInstalled: false };
@@ -420,7 +420,7 @@ function installReviewQueueFixture(config) {
 // auto-merged, but real) branch and PR here. Prefer has_proposal: false
 // unless deliberately exercising that path - said explicitly in the row's
 // own PromptText below so a human building a Flow test run sees it.
-function installLearningQueueFixture(config) {
+function installLearningQueueFixture_(config) {
   const ss = openQueueSpreadsheet_(config);
   if (!ss) return { ok: false, reason: 'No queue spreadsheet available' };
   const sheet = ensureQueueTab_(ss, QUEUE_TAB_LEARNING, LQ_HEADERS);
@@ -432,7 +432,7 @@ function installLearningQueueFixture(config) {
     }
   }
 
-  const promptText = 'This is a fixture row installed by installLearningQueueFixture(), not a real learning pass. ' +
+  const promptText = 'This is a fixture row installed by installLearningQueueFixture_(), not a real learning pass. ' +
     'Point a Flow you are building/testing at this row: it has a stable TenantId ("_fixture") to find. Unlike the ' +
     'ReviewQueue fixture, answering this one has_proposal: true on a LIVE deployment opens a real PR against this ' +
     'hub repo (reviewable, not auto-merged, but real) - prefer testing with {"has_proposal": false} unless you ' +
@@ -442,7 +442,7 @@ function installLearningQueueFixture(config) {
   return { ok: true, alreadyInstalled: false };
 }
 
-// runReviewQueueCanary/runLearningQueueCanary - proves the queue -> harvest
+// runReviewQueueCanary_/runLearningQueueCanary_ - proves the queue -> harvest
 // -> finalize wiring works end to end WITHOUT a live Flow, the same purpose
 // cas-ccps's own canary role serves in KOS's Flow Doctrine (see this file's
 // header comment). Writes a synthetic row, then simulates the one step only
@@ -473,7 +473,7 @@ function installLearningQueueFixture(config) {
 // usage-log line (review) or nothing at all (learning - see
 // finalizeTenantLearning_'s own early return above; it writes nothing until
 // past the has_proposal check).
-function runReviewQueueCanary(deps) {
+function runReviewQueueCanary_(deps) {
   const config = deps.config || {};
   const hubOwner = config.hubOwner || DEFAULT_HUB_OWNER;
   const hubRepo = config.hubRepo || DEFAULT_HUB_REPO;
@@ -484,7 +484,7 @@ function runReviewQueueCanary(deps) {
 
   const commitSha = 'CANARY-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
   const promptText = '[Canary probe] This row exists only to prove the ReviewQueue -> harvest -> decision-log ' +
-    'pipeline is wired end to end. It is written and answered entirely by runReviewQueueCanary() itself, never a ' +
+    'pipeline is wired end to end. It is written and answered entirely by runReviewQueueCanary_() itself, never a ' +
     'real Flow - safe to ignore in a Flow you are building against this sheet.';
   enqueueReviewRow_(sheet, { owner: hubOwner, repo: hubRepo, mode: 'canary', commitSha, promptText });
 
@@ -510,7 +510,7 @@ function runReviewQueueCanary(deps) {
   }
 }
 
-function runLearningQueueCanary(deps) {
+function runLearningQueueCanary_(deps) {
   const config = deps.config || {};
   const ss = openQueueSpreadsheet_(config);
   if (!ss) return { ok: false, reason: 'No queue spreadsheet available (QUEUE_SHEET_ID unset and no scriptProperties to auto-create one into)' };
@@ -518,7 +518,7 @@ function runLearningQueueCanary(deps) {
 
   const stamp = 'CANARY-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
   const promptText = '[Canary probe ' + stamp + '] This row exists only to prove the LearningQueue -> harvest ' +
-    'pipeline is wired end to end. It is written and answered entirely by runLearningQueueCanary() itself, never a ' +
+    'pipeline is wired end to end. It is written and answered entirely by runLearningQueueCanary_() itself, never a ' +
     'real Flow - safe to ignore in a Flow you are building against this sheet.';
   enqueueLearningRow_(sheet, { kind: 'tenant', tenantId: 'canary', promptText, contextJson: '' });
 
@@ -553,20 +553,22 @@ function runLearningQueueCanary(deps) {
 // installReviewQueueTriggers() below, by handler NAME (these two), not the
 // DI-taking functions themselves.
 
-function runHarvestReviewResults() {
-  const config = loadConfig();
+function runHarvestReviewResults(e) {
+  requireTriggerOrOwner_(e);
+  const config = loadConfig_();
   config.scriptProperties = PropertiesService.getScriptProperties();
   const githubFactory = (token) => makeGithubClient(UrlFetchApp.fetch, token);
   const hubGithub = makeGithubClient(UrlFetchApp.fetch, config.globalGithubToken);
-  harvestReviewResults({ githubFactory, hubGithub, base64Encode, base64Decode, config });
+  harvestReviewResults_({ githubFactory, hubGithub, base64Encode, base64Decode, config });
 }
 
-function runHarvestLearningResults() {
-  const config = loadConfig();
+function runHarvestLearningResults(e) {
+  requireTriggerOrOwner_(e);
+  const config = loadConfig_();
   config.scriptProperties = PropertiesService.getScriptProperties();
   const githubFactory = (token) => makeGithubClient(UrlFetchApp.fetch, token);
   const hubGithub = makeGithubClient(UrlFetchApp.fetch, config.globalGithubToken);
-  harvestLearningResults({ githubFactory, hubGithub, base64Encode, base64Decode, config });
+  harvestLearningResults_({ githubFactory, hubGithub, base64Encode, base64Decode, config });
 }
 
 // Manual admin actions - run once from the Apps Script IDE's function
@@ -575,21 +577,23 @@ function runHarvestLearningResults() {
 // without waiting on a real Flow or real traffic. Never installed on a
 // trigger - these are on-demand checks, not part of the running pipeline.
 function runReviewQueueCanaryNow() {
-  const config = loadConfig();
+  requireOwner_();
+  const config = loadConfig_();
   config.scriptProperties = PropertiesService.getScriptProperties();
   const githubFactory = (token) => makeGithubClient(UrlFetchApp.fetch, token);
   const hubGithub = makeGithubClient(UrlFetchApp.fetch, config.globalGithubToken);
-  const result = runReviewQueueCanary({ githubFactory, hubGithub, base64Encode, base64Decode, config });
+  const result = runReviewQueueCanary_({ githubFactory, hubGithub, base64Encode, base64Decode, config });
   Logger.log('[ReviewQueue] Canary result: ' + JSON.stringify(result));
   return result;
 }
 
 function runLearningQueueCanaryNow() {
-  const config = loadConfig();
+  requireOwner_();
+  const config = loadConfig_();
   config.scriptProperties = PropertiesService.getScriptProperties();
   const githubFactory = (token) => makeGithubClient(UrlFetchApp.fetch, token);
   const hubGithub = makeGithubClient(UrlFetchApp.fetch, config.globalGithubToken);
-  const result = runLearningQueueCanary({ githubFactory, hubGithub, base64Encode, base64Decode, config });
+  const result = runLearningQueueCanary_({ githubFactory, hubGithub, base64Encode, base64Decode, config });
   Logger.log('[LearningQueue] Canary result: ' + JSON.stringify(result));
   return result;
 }
@@ -609,53 +613,59 @@ function describeLiveness_(report, queueConfigured) {
 }
 
 function runReviewQueueLivenessNow() {
-  const config = loadConfig();
+  requireOwner_();
+  const config = loadConfig_();
   config.scriptProperties = PropertiesService.getScriptProperties();
   // Checked here rather than left to openQueueSpreadsheet_, which would
   // create a new spreadsheet: a check should not change what it checks.
-  const report = config.queueSheetId ? checkReviewQueueLiveness(config) : { ...LIVENESS_ZERO_REPORT };
+  const report = config.queueSheetId ? checkReviewQueueLiveness_(config) : { ...LIVENESS_ZERO_REPORT };
   Logger.log('[ReviewQueue] Liveness: ' + describeLiveness_(report, !!config.queueSheetId) + ' ' + JSON.stringify(report));
   return report;
 }
 
 function runLearningQueueLivenessNow() {
-  const config = loadConfig();
+  requireOwner_();
+  const config = loadConfig_();
   config.scriptProperties = PropertiesService.getScriptProperties();
   // Checked here rather than left to openQueueSpreadsheet_, which would
   // create a new spreadsheet: a check should not change what it checks.
-  const report = config.queueSheetId ? checkLearningQueueLiveness(config) : { ...LIVENESS_ZERO_REPORT };
+  const report = config.queueSheetId ? checkLearningQueueLiveness_(config) : { ...LIVENESS_ZERO_REPORT };
   Logger.log('[LearningQueue] Liveness: ' + describeLiveness_(report, !!config.queueSheetId) + ' ' + JSON.stringify(report));
   return report;
 }
 
 function runReviewQueueBindingCheckNow() {
-  const config = loadConfig();
+  requireOwner_();
+  const config = loadConfig_();
   config.scriptProperties = PropertiesService.getScriptProperties();
-  const result = checkReviewQueueBinding(config);
+  const result = checkReviewQueueBinding_(config);
   Logger.log('[ReviewQueue] Binding check: ' + JSON.stringify(result));
   return result;
 }
 
 function runLearningQueueBindingCheckNow() {
-  const config = loadConfig();
+  requireOwner_();
+  const config = loadConfig_();
   config.scriptProperties = PropertiesService.getScriptProperties();
-  const result = checkLearningQueueBinding(config);
+  const result = checkLearningQueueBinding_(config);
   Logger.log('[LearningQueue] Binding check: ' + JSON.stringify(result));
   return result;
 }
 
 function installReviewQueueFixtureNow() {
-  const config = loadConfig();
+  requireOwner_();
+  const config = loadConfig_();
   config.scriptProperties = PropertiesService.getScriptProperties();
-  const result = installReviewQueueFixture(config);
+  const result = installReviewQueueFixture_(config);
   Logger.log('[ReviewQueue] Fixture install: ' + JSON.stringify(result));
   return result;
 }
 
 function installLearningQueueFixtureNow() {
-  const config = loadConfig();
+  requireOwner_();
+  const config = loadConfig_();
   config.scriptProperties = PropertiesService.getScriptProperties();
-  const result = installLearningQueueFixture(config);
+  const result = installLearningQueueFixture_(config);
   Logger.log('[LearningQueue] Fixture install: ' + JSON.stringify(result));
   return result;
 }
@@ -670,6 +680,11 @@ function installLearningQueueFixtureNow() {
 // (everyMinutes(2) throws "The value you passed to everyMinutes was
 // invalid" on a real account).
 function installReviewQueueTriggers() {
+  requireOwner_();
+  return installReviewQueueTriggers_();
+}
+
+function installReviewQueueTriggers_() {
   const existing = ScriptApp.getProjectTriggers().map((t) => t.getHandlerFunction());
   if (existing.indexOf('runHarvestReviewResults') === -1) {
     ScriptApp.newTrigger('runHarvestReviewResults').timeBased().everyMinutes(5).create();

@@ -27,7 +27,7 @@
 function doGet(e) {
   const endpoint = (e && e.parameter && e.parameter.endpoint) || '';
   if (endpoint === 'settings') {
-    return renderSettingsPage((e && e.parameter && e.parameter.token) || '');
+    return renderSettingsPage_((e && e.parameter && e.parameter.token) || '');
   }
   if (endpoint === 'health') {
     return renderHealthResponse();
@@ -61,9 +61,9 @@ function doPost(e) {
     reqBody = {};
   }
 
-  const config = loadConfig();
-  // githubFactory defers client construction until processRequest/
-  // runRecursiveLearning know which tenant's credential to use (decision
+  const config = loadConfig_();
+  // githubFactory defers client construction until processRequest_/
+  // runRecursiveLearning_ know which tenant's credential to use (decision
   // #1 in lessons.md's multi-tenancy entry) - hubGithub stays the one,
   // hub-repo-scoped client (still GLOBAL_GITHUB_TOKEN under the hood) used
   // only for this hub's own registry/usage-log reads/writes, never for a
@@ -82,13 +82,13 @@ function doPost(e) {
       // body goes any further. See requireAdminToken_() in settings.js.
       requireAdminToken_(reqBody.adminToken);
       const { adminToken, ...learningBody } = reqBody;
-      result = runRecursiveLearning(learningBody, { githubFactory, hubGithub, base64Encode, base64Decode, config });
+      result = runRecursiveLearning_(learningBody, { githubFactory, hubGithub, base64Encode, base64Decode, config });
     } else if (endpoint === 'install-triggers') {
       // POST only, token in the body, so it never lands in a URL or a log.
       // See installHubTriggers() in settings.js.
       result = { httpStatus: 200, body: installHubTriggers(reqBody.adminToken) };
     } else {
-      result = processRequest(reqBody, { githubFactory, hubGithub, base64Encode, base64Decode, config });
+      result = processRequest_(reqBody, { githubFactory, hubGithub, base64Encode, base64Decode, config });
     }
   } catch (err) {
     result = /^Unauthorized(:|$)/.test(err.message)
@@ -106,14 +106,14 @@ function doPost(e) {
 // or `clasp` / the Apps Script API) - the equivalent of Vercel's
 // per-project environment variables. Same defaults-that-fail-safe behavior
 // (a missing DRY_RUN_MODE still means dry-run, handled inside
-// processRequest/runRecursiveLearning exactly as before).
+// processRequest_/runRecursiveLearning_ exactly as before).
 //
 // AI_API_KEY/AI_MODEL/AI_BASE_URL are read here but no longer required for
 // the actual review/proposal pipeline - see review_queue.js's header
 // comment. They're kept in config (and in settings.js's settable-keys
 // list) only because a future direct-call fallback mode may want them
 // again; nothing on the QUEUE_SHEET_ID path reads them today.
-function loadConfig() {
+function loadConfig_() {
   const props = PropertiesService.getScriptProperties();
   return {
     aiApiKey: props.getProperty('AI_API_KEY'),

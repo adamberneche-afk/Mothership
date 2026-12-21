@@ -22,12 +22,22 @@ import { dirname, join } from 'path';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const GAS_DIR = join(__dirname, '..', 'gas');
 
+const OWNER_EMAIL = 'owner@example.com';
+export const OWNER_SESSION = {
+  getActiveUser: () => ({ getEmail: () => OWNER_EMAIL }),
+  getEffectiveUser: () => ({ getEmail: () => OWNER_EMAIL })
+};
+
 export function loadGasGlobals(...args) {
   const files = args.filter((a) => typeof a === 'string');
   const seed = args.find((a) => typeof a === 'object') || {};
-  const context = { ...seed };
+  // owner_guard.js is part of every real deployment (Apps Script loads
+  // every file), so it is loaded here first. Unless a test seeds its own
+  // Session, the caller is the script's owner, as in the editor - a test
+  // of the guards themselves seeds a visitor instead.
+  const context = { Session: OWNER_SESSION, ...seed };
   vm.createContext(context);
-  for (const file of files) {
+  for (const file of ['owner_guard.js', ...files.filter((f) => f !== 'owner_guard.js')]) {
     const source = readFileSync(join(GAS_DIR, file), 'utf8');
     vm.runInContext(source, context, { filename: file });
   }
