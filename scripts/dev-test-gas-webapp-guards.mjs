@@ -70,7 +70,7 @@ function readFunctions() {
 
 const fns = readFunctions();
 const names = Object.keys(fns);
-const callRes = Object.fromEntries(names.map((n) => [n, new RegExp('\\b' + n.replace(/\$/g, '\\$') + '\\s*\\(')]));
+const callRes = Object.fromEntries(names.map((n) => [n, new RegExp('\\b' + n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*\\(')]));
 const callees = (n) => names.filter((o) => o !== n && callRes[o].test(fns[n].body));
 const reachMemo = {};
 function reachesService(n) {
