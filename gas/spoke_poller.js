@@ -66,8 +66,19 @@ function pollSpokes_(mode, deps) {
   const hubRepo = config.hubRepo || DEFAULT_HUB_REPO;
   // Read both registries once per run and hand them to every
   // processRequest_() call, instead of refetching them per spoke.
-  const spokes = spokesOverride || safeGetJsonArrayFromHub(hubGithub, base64Decode, hubOwner, hubRepo, SPOKES_REGISTRY_PATH);
-  const tenants = tenantsOverride || safeGetJsonArrayFromHub(hubGithub, base64Decode, hubOwner, hubRepo, TENANTS_REGISTRY_PATH);
+  // A registry that can't be read fails the run: the status record says why
+  // and no watermark moves, so every spoke is polled again next time. The
+  // throw also marks the trigger's execution failed, which Apps Script
+  // reports to the owner, instead of a run that "checked" zero spokes.
+  let spokes, tenants;
+  try {
+    spokes = spokesOverride || readJsonArrayFromHub_(hubGithub, base64Decode, hubOwner, hubRepo, SPOKES_REGISTRY_PATH);
+    tenants = tenantsOverride || readJsonArrayFromHub_(hubGithub, base64Decode, hubOwner, hubRepo, TENANTS_REGISTRY_PATH);
+  } catch (e) {
+    const failed = { at: (now || new Date()).toISOString(), mode, error: e.message, results: [] };
+    props.setProperty(SPOKE_POLL_STATUS_KEY, JSON.stringify(failed));
+    throw e;
+  }
 
   const results = [];
   spokes.forEach((spoke) => {

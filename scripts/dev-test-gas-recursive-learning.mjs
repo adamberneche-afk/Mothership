@@ -58,7 +58,7 @@ function makeFakeGithub({ spokesRegistry = [], perSpokeFiles = {}, defaultBranch
         if (perSpokeFiles[key] !== undefined) {
           return { data: { content: b64(perSpokeFiles[key]), sha: 'fake-sha' } };
         }
-        throw new Error('404 not found');
+        throw Object.assign(new Error('404 not found'), { status: 404 });
       },
       createOrUpdateFileContents: (params) => {
         calls.createOrUpdateFileContents.push(params);
@@ -270,7 +270,7 @@ function makeFakeHubGithubForTenancy({ defaultBranch = 'main' } = {}) {
     calls,
     repos: {
       get: () => { calls.reposGet.push(1); return { data: { default_branch: defaultBranch } }; },
-      getContent: () => { throw new Error('404 not found'); }, // patch files: no existing sha
+      getContent: () => { throw Object.assign(new Error('404 not found'), { status: 404 }); }, // patch files: no existing sha
       createOrUpdateFileContents: (params) => { calls.createOrUpdateFileContents.push(params); return { data: {} }; }
     },
     git: {
@@ -292,7 +292,7 @@ function makeFakeSpokeGithub(perSpokeFiles) {
         calls.getContent.push({ owner, repo, path });
         const key = `${owner}/${repo}:${path}`;
         if (perSpokeFiles[key] !== undefined) return { data: { content: b64(perSpokeFiles[key]), sha: 'fake-sha' } };
-        throw new Error('404 not found');
+        throw Object.assign(new Error('404 not found'), { status: 404 });
       }
     }
   };

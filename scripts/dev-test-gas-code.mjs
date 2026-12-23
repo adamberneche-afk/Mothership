@@ -273,18 +273,19 @@ function testGetWithNoRecognizedEndpointStillReturnsAPlainInfoPage() {
 }
 
 // gas/spoke_poller.js's trigger handler builds its own dependencies the way
-// doPost() does (buildHubDeps_). With every GitHub read 404ing, the
-// registry is empty, so the run polls nothing - but it has to get that far
-// through the real loadConfig_/makeGithubClient/Script Properties wiring
-// and leave a status record behind.
+// doPost() does (buildHubDeps_). With every GitHub read 404ing, spokes.json
+// can't be read: the run has to get that far through the real
+// loadConfig_/makeGithubClient/Script Properties wiring, then fail loudly
+// with a status record that says why - not "poll" zero spokes and look clean.
 function testSpokePollerTriggerHandlerRunsThroughRealWiring() {
-  console.log('pollSpokesDebug() runs through the same config/github wiring as doPost and records its run');
+  console.log('pollSpokesDebug() runs through the same config/github wiring as doPost and records a failed run when spokes.json is unreadable');
   const props = { GLOBAL_GITHUB_TOKEN: 'ghp_fake' };
   const { context } = loadCodeWithFakes({ props });
-  const record = context.pollSpokesDebug();
-  check('returns a run record', record && record.mode === 'debug' && Array.isArray(record.results));
-  check('an unreadable registry polls no spokes', record.results.length === 0);
-  check('SPOKE_POLL_STATUS was written to Script Properties', JSON.parse(props.SPOKE_POLL_STATUS).mode === 'debug');
+  let thrown = null;
+  try { context.pollSpokesDebug(); } catch (e) { thrown = e; }
+  check('the run fails, naming spokes.json', thrown && /spokes\.json/.test(thrown.message));
+  const status = props.SPOKE_POLL_STATUS ? JSON.parse(props.SPOKE_POLL_STATUS) : {};
+  check('SPOKE_POLL_STATUS records the failed debug run and its reason', status.mode === 'debug' && /spokes\.json/.test(status.error || '') && status.results.length === 0);
 }
 
 // The manifest is not code, so nothing else here reads it. A misspelled key

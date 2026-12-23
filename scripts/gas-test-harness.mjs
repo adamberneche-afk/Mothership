@@ -35,7 +35,8 @@ export function loadGasGlobals(...args) {
   // every file), so it is loaded here first. Unless a test seeds its own
   // Session, the caller is the script's owner, as in the editor - a test
   // of the guards themselves seeds a visitor instead.
-  const context = { Session: OWNER_SESSION, ...seed };
+  // Apps Script's V8 runtime has a console global, as Node does.
+  const context = { Session: OWNER_SESSION, console, ...seed };
   vm.createContext(context);
   for (const file of ['owner_guard.js', ...files.filter((f) => f !== 'owner_guard.js')]) {
     const source = readFileSync(join(GAS_DIR, file), 'utf8');

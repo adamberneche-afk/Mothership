@@ -84,14 +84,44 @@ const MODE_INSTRUCTIONS = {
 // payment processor. Ported here so the same tenant isolation guarantee
 // holds regardless of which backend a given deployment uses.
 
-function safeGetJsonArrayFromHub(hubGithub, base64Decode, hubOwner, hubRepo, path) {
+// A registry the hub can't read is an error, never an empty list: an empty
+// spokes.json would make a poll check no spoke at all and record a clean
+// run, and an empty tenants.json would resolve every spoke to no tenant.
+function readJsonArrayFromHub_(hubGithub, base64Decode, hubOwner, hubRepo, path) {
+  let data;
   try {
-    const { data } = hubGithub.repos.getContent({ owner: hubOwner, repo: hubRepo, path });
-    const parsed = JSON.parse(base64Decode(data.content));
-    return Array.isArray(parsed) ? parsed : [];
+    ({ data } = hubGithub.repos.getContent({ owner: hubOwner, repo: hubRepo, path }));
   } catch (e) {
-    return [];
+    throw new Error(`Could not read ${path} from ${hubOwner}/${hubRepo}: ${e.message}`);
   }
+  return parseJsonArray_(base64Decode(data.content), `${hubOwner}/${hubRepo}/${path}`);
+}
+
+// The text of a JSON file that must hold an array, or an error naming it.
+function parseJsonArray_(text, where) {
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch (e) {
+    throw new Error(`${where} is not valid JSON (${e.message}); refusing to read it as empty`);
+  }
+  if (!Array.isArray(parsed)) throw new Error(`${where} is not a JSON array; refusing to read it as empty`);
+  return parsed;
+}
+
+// A JSON-array log in a repo: a file that doesn't exist yet (404) is an
+// empty log; any other failure, or a file that doesn't parse, is an error,
+// so an append never writes a fresh one-entry array over a log it couldn't
+// read.
+function readJsonArrayLog_(github, base64Decode, owner, repo, path) {
+  let data;
+  try {
+    ({ data } = github.repos.getContent({ owner, repo, path }));
+  } catch (e) {
+    if (e && e.status === 404) return { entries: [], sha: null };
+    throw new Error(`Could not read ${path} in ${owner}/${repo}: ${e.message}`);
+  }
+  return { entries: parseJsonArray_(base64Decode(data.content), `${owner}/${repo}/${path}`), sha: data.sha };
 }
 
 // Returns null, not DEFAULT_TENANT_ID, for an owner/repo that isn't one of
@@ -140,22 +170,11 @@ function countHubIssuesCreatedTodayUTC(github, owner, repo) {
 }
 
 function readDecisionLog(github, base64Decode, owner, repo) {
-  try {
-    const { data } = github.repos.getContent({ owner, repo, path: DECISION_LOG_PATH });
-    let entries = [];
-    try {
-      const parsed = JSON.parse(base64Decode(data.content));
-      if (Array.isArray(parsed)) entries = parsed;
-    } catch (e) {
-      entries = [];
-    }
-    return { entries, sha: data.sha };
-  } catch (e) {
-    return { entries: [], sha: null };
-  }
+  return readJsonArrayLog_(github, base64Decode, owner, repo, DECISION_LOG_PATH);
 }
 
 function appendDecisionLogEntry(github, base64Encode, base64Decode, owner, repo, entry) {
+  let lastError = null;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const { entries, sha } = readDecisionLog(github, base64Decode, owner, repo);
@@ -170,9 +189,13 @@ function appendDecisionLogEntry(github, base64Encode, base64Decode, owner, repo,
       github.repos.createOrUpdateFileContents(params);
       return;
     } catch (e) {
-      // Retry with a fresh sha on the next attempt; swallow on the last one.
+      // Retry with a fresh sha on the next attempt (a 409 from a write that
+      // raced another); after the last one, say so. The log is what dedup
+      // reads, so a lost entry has to be visible, not swallowed.
+      lastError = e;
     }
   }
+  throw new Error(`Could not write ${DECISION_LOG_PATH} in ${owner}/${repo} after 3 attempts: ${lastError && lastError.message}`);
 }
 
 function makeLogEntry({ mode, commitSha, outcome, issueUrl = null, summary = null }) {
@@ -194,24 +217,16 @@ function usageLogPath(tenantId) {
   return `usage/${tenantId}.json`;
 }
 
+// Same rule as the decision log: missing is empty, unreadable is an error.
+// It matters twice here: the quota gate counts this log, so an unreadable
+// one read as empty would lift the quota, and an append would overwrite it.
 function readUsageLog(hubGithub, base64Decode, hubOwner, hubRepo, tenantId) {
-  try {
-    const { data } = hubGithub.repos.getContent({ owner: hubOwner, repo: hubRepo, path: usageLogPath(tenantId) });
-    let entries = [];
-    try {
-      const parsed = JSON.parse(base64Decode(data.content));
-      if (Array.isArray(parsed)) entries = parsed;
-    } catch (e) {
-      entries = [];
-    }
-    return { entries, sha: data.sha };
-  } catch (e) {
-    return { entries: [], sha: null };
-  }
+  return readJsonArrayLog_(hubGithub, base64Decode, hubOwner, hubRepo, usageLogPath(tenantId));
 }
 
 function recordUsageEvent(hubGithub, base64Encode, base64Decode, hubOwner, hubRepo, event) {
   if (!hubGithub) return;
+  let lastError = null;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const { entries, sha } = readUsageLog(hubGithub, base64Decode, hubOwner, hubRepo, event.tenantId);
@@ -226,9 +241,13 @@ function recordUsageEvent(hubGithub, base64Encode, base64Decode, hubOwner, hubRe
       hubGithub.repos.createOrUpdateFileContents(params);
       return;
     } catch (e) {
-      // Best-effort, same reasoning as appendDecisionLogEntry.
+      lastError = e;
     }
   }
+  // Metering stays best-effort: a review that ran is not undone because its
+  // usage record couldn't be written. But the failure is reported, and an
+  // unreadable log is never overwritten (readUsageLog throws first).
+  console.error(`[Usage] Could not record ${event.eventType} for tenant ${event.tenantId} after 3 attempts: ${lastError && lastError.message}`);
 }
 
 function countReviewsThisMonth(hubGithub, base64Decode, hubOwner, hubRepo, tenantId, now) {
@@ -249,8 +268,8 @@ function resolveTenantAndGithub_(owner, repo, {
   githubFactory, hubGithub, base64Decode, config, hubOwner, hubRepo,
   spokesOverride, tenantsOverride, dryRunOverride
 }) {
-  const spokes = spokesOverride || safeGetJsonArrayFromHub(hubGithub, base64Decode, hubOwner, hubRepo, SPOKES_REGISTRY_PATH);
-  const tenants = tenantsOverride || safeGetJsonArrayFromHub(hubGithub, base64Decode, hubOwner, hubRepo, TENANTS_REGISTRY_PATH);
+  const spokes = spokesOverride || readJsonArrayFromHub_(hubGithub, base64Decode, hubOwner, hubRepo, SPOKES_REGISTRY_PATH);
+  const tenants = tenantsOverride || readJsonArrayFromHub_(hubGithub, base64Decode, hubOwner, hubRepo, TENANTS_REGISTRY_PATH);
   const tenantId = resolveTenantIdForSpoke(owner, repo, spokes);
   const tenant = findTenant(tenantId, tenants);
 
