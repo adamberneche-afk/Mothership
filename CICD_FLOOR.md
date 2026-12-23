@@ -28,7 +28,7 @@ between work outstanding and a decision already made.
 | # | Check | What it gates |
 |---|---|---|
 | 1 | **CodeQL** | Every language actually present in the repo. Rust uses `build-mode: none` — `autobuild` is unsupported and fails hard (CodeQL 2.27.0). |
-| 2 | **Dependabot** | Every package ecosystem in the repo, plus `github-actions` itself. |
+| 2 | **Dependabot** | Every package ecosystem in the repo, plus `github-actions` itself. Actions are pinned to a commit with the version in a comment, never a bare tag; Dependabot moves the pins. |
 | 3 | **watchdog** | `actionlint` over every workflow file, plus the last run conclusion of every `schedule`-triggered workflow. Weekly. |
 | 4 | **Tests gated in CI** | A required check that runs the repo's real test suite on every PR. |
 | 5 | **docs-check** | A PR adding a new capability file must touch that area's docs. |

@@ -63,6 +63,7 @@ import argparse
 import ast
 import io
 import os
+import re
 import sys
 
 # The files setup_hub.py embeds AND must keep identical to the real thing.
@@ -144,6 +145,21 @@ def embedded_form(content):
     return content.rstrip("\n")
 
 
+# A pinned action: 40-character commit plus its version comment.
+PINNED_ACTION = re.compile(r"(uses:[ \t]*[\w./-]+)@[0-9a-f]{40}[ \t]+#[ \t]*v[\w.]+")
+
+
+def without_pins(content):
+    """The content with each pinned action's commit and version removed.
+
+    Dependabot moves the pins in the workflow files and can't run this
+    script, so --check (and ci.yml's `norm()`) let a pin differ: a new
+    install with an older pin still works. An action on a bare tag is not
+    a pin and still counts as drift, and a plain sync copies the pins too.
+    """
+    return PINNED_ACTION.sub(r"\1@PINNED", content)
+
+
 # ── Locating the embedded copies ─────────────────────────────────
 
 
@@ -189,7 +205,7 @@ def find_entries(source):
     return found
 
 
-def plan_edits(root):
+def plan_edits(root, ignore_pins=False):
     """Compute what needs changing. Returns (edits, drifted_paths)."""
     installer_path = os.path.join(root, INSTALLER)
     source = io.open(installer_path, encoding="utf-8").read()
@@ -209,6 +225,8 @@ def plan_edits(root):
         real = io.open(os.path.join(root, path), encoding="utf-8").read()
         wanted = embedded_form(real)
         if current == wanted:
+            continue
+        if ignore_pins and without_pins(current) == without_pins(wanted):
             continue
         drifted.append(path)
         edits.append((start, end, make_literal(wanted), path))
@@ -333,7 +351,7 @@ def main():
         return self_test()
 
     root = repo_root()
-    source, edits, drifted = plan_edits(root)
+    source, edits, drifted = plan_edits(root, ignore_pins=args.check)
 
     if not drifted:
         print("setup_hub.py is in sync with all %d tracked files." % len(TRACKED_PATHS))

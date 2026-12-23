@@ -9,7 +9,12 @@ updates:
 
   # GitHub Actions itself (actions/checkout, actions/setup-node, etc.) -
   # covers .github/workflows/*.yml.
+  # Every action is pinned to a commit, so each release is an update: one
+  # grouped PR a week instead of one per action.
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
+    groups:
+      actions:
+        patterns: ["*"]

@@ -16,10 +16,10 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '20'
 
@@ -30,7 +30,7 @@ jobs:
         run: npm test
 
       - name: Install Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.x'
 
@@ -52,7 +52,10 @@ jobs:
           # the real files do; that's an accepted, cosmetic difference, not
           # drift. Anything else is a real mismatch between what the
           # installer would generate today and what's actually checked in.
-          norm() { printf '%s\n' "$(cat "$1")"; }
+          # A pinned action's commit and version may differ too: Dependabot
+          # moves them here and can't update setup_hub.py (without_pins() in
+          # the sync script, which --check uses, is the same rule).
+          norm() { printf '%s\n' "$(sed -E 's/(uses:[ \t]*[A-Za-z0-9_.\/-]+)@[0-9a-f]{40}[ \t]+#[ \t]*v[A-Za-z0-9_.]+/\1@PINNED/' "$1")"; }
 
           # The list of files to compare comes from the sync script, not from
           # a copy pasted here. The two used to be maintained separately,
@@ -75,6 +78,24 @@ jobs:
           # real copies - that's not drift, it's the installer doing its job.
           exit $drift
 
+  # The watchdog runs actionlint weekly; this catches a broken workflow file
+  # before it merges. GitHub rejects some mistakes (a bare `secrets.X` in an
+  # `if:`, for one) at parse time, with no job ever running to go red.
+  workflow-lint:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Lint this repo's workflow files
+        # Pinned: the script and the binary it fetches are both v1.7.7, and
+        # -f fails the step on a failed download. Keep watchdog.yml in step
+        # (scripts/dev-test-workflow-pins.mjs checks both).
+        run: |
+          bash <(curl -sSfL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.7/scripts/download-actionlint.bash) 1.7.7
+          ./actionlint
+
   docs-check:
     runs-on: ubuntu-latest
     # Only meaningful against a PR's own diff - the "did docs come along
@@ -84,7 +105,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Full history, not the default shallow clone - needed to diff
           # reliably against the PR's base sha below.
@@ -98,7 +119,7 @@ jobs:
           PR_BODY: ${{ github.event.pull_request.body }}
         run: |
           set -e
-          if echo "$PR_TITLE $PR_BODY" | grep -qi '\[skip-docs-check\]'; then
+          if grep -qi '\[skip-docs-check\]' <<< "$PR_TITLE $PR_BODY"; then
             echo "Skip marker found - not requiring a README update for this PR."
             exit 0
           fi
@@ -112,7 +133,7 @@ jobs:
             exit 0
           fi
 
-          if echo "$changed_files" | grep -qx 'README.md'; then
+          if grep -qx 'README.md' <<< "$changed_files"; then
             echo "New capability file(s) added and README.md was updated in the same PR:"
             echo "$watched_new_files"
             exit 0

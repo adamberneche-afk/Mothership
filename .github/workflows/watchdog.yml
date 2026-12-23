@@ -17,10 +17,10 @@ jobs:
       issues: write
       actions: read # listing this repo's own workflow runs
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '20'
 
@@ -28,7 +28,8 @@ jobs:
         run: npm ci
 
       - name: Install actionlint
-        run: bash <(curl -s https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash)
+        # Pinned to the same version as ci.yml's workflow-lint job.
+        run: bash <(curl -sSfL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.7/scripts/download-actionlint.bash) 1.7.7
 
       - name: Check every workflow file is valid and every scheduled workflow's last run succeeded
         # The built-in token, not GLOBAL_GITHUB_TOKEN: everything this job
