@@ -94,8 +94,8 @@ function makeGithubClient(httpFetch, token) {
           body: { message, content, sha, branch }
         }),
 
-      listCommits: ({ owner, repo, per_page }) =>
-        request(httpFetch, token, 'get', `/repos/${owner}/${repo}/commits`, { query: { per_page } }),
+      listCommits: ({ owner, repo, per_page, page }) =>
+        request(httpFetch, token, 'get', `/repos/${owner}/${repo}/commits`, { query: { per_page, page } }),
 
       getCommit: ({ owner, repo, ref }) =>
         request(httpFetch, token, 'get', `/repos/${owner}/${repo}/commits/${ref}`),

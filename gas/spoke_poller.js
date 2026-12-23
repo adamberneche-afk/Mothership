@@ -14,14 +14,14 @@
 // How it works. A time-driven trigger calls pollSpokesDebug() (and, weekly,
 // pollSpokesHunt()/pollSpokesRefactor() - the same three modes and the same
 // schedule shape call-hub.yml used). pollSpokes_() walks spokes.json and,
-// for each active spoke whose latest commit differs from the one it last
-// finished, calls processRequest_() exactly as doPost() does. Nothing about
+// for each active spoke whose newest real commit (findNewestRealCommitSha_():
+// the hub's own log commits don't count) differs from the one it last finished, calls processRequest_() exactly as doPost() does. Nothing about
 // review logic is duplicated: dedup by (commitSha, mode), dry-run, quota,
 // bot-commit skips and the ReviewQueue hand-off are all processRequest_()'s.
 //
 // The watermark. SPOKE_POLL_LAST_<owner>/<repo>:<mode> holds the last
 // commit this poller saw through to a settled result, so an unchanged
-// spoke costs one listCommits call and nothing else. It advances only on a
+// spoke normally costs one listCommits call and nothing else. It advances only on a
 // result that is settled for that commit: 'Queued', or 'Already decided'
 // (which is also what a logged bot/empty-diff/quota skip returns on the next
 // poll). Anything else - no queue sheet, an unresolvable credential, a
@@ -39,7 +39,7 @@
 // the harvest of rows already queued carry on.
 //
 // Known limit, same as the heartbeat it replaces: it reviews each spoke's
-// latest commit, not every commit since the last poll.
+// newest real commit, not every commit since the last poll.
 
 const SPOKE_POLL_WATERMARK_PREFIX = 'SPOKE_POLL_LAST_';
 const SPOKE_POLL_STATUS_KEY = 'SPOKE_POLL_STATUS';
@@ -100,8 +100,7 @@ function pollSpokes_(mode, deps) {
         githubFactory, hubGithub, base64Decode, config, hubOwner, hubRepo,
         spokesOverride: spokes, tenantsOverride: tenants
       });
-      const { data: commits } = github.repos.listCommits({ owner, repo, per_page: 1 });
-      const latestSha = commits && commits.length ? commits[0].sha : null;
+      const latestSha = findNewestRealCommitSha_(github, owner, repo);
       if (!latestSha) {
         results.push({ owner, repo, outcome: 'no-commits', detail: '' });
         return;
@@ -115,7 +114,7 @@ function pollSpokes_(mode, deps) {
       // rather than asking processRequest_() to skip its caller check.
       const callerKey = tenant ? resolveSecretRef(tenant.callerKeyRef, config.scriptProperties) : null;
       const result = processRequestImpl({ owner, repo, mode, callerKey }, {
-        ...deps, spokesOverride: spokes, tenantsOverride: tenants, now
+        ...deps, spokesOverride: spokes, tenantsOverride: tenants, latestCommitShaOverride: latestSha, now
       });
       const body = (result && result.body) || {};
       if (isSettledPollResult_(result)) {

@@ -154,6 +154,37 @@ function resolveSecretRef(ref, scriptProperties) {
   return null;
 }
 
+// The hub commits its own logs (appendDecisionLogEntry, recordUsageEvent)
+// with the owner's token, so they carry no bot author. Reviewing one writes
+// another, and it hides the real commit beneath it. These are exactly the
+// two messages those functions write; anything else, such as the same words
+// with a "(#12)" or a body, is a real commit.
+const HUB_LOG_COMMIT_PATTERNS = [
+  /^chore: log [a-z]+ decision \([a-z_]+\)$/,
+  /^chore: record [a-z_]+ usage for tenant [\w-]+$/
+];
+// Every review adds a commit to the hub's repo, so a quiet month can bury
+// its last real commit under hundreds of them.
+const COMMIT_SEARCH_PAGE_SIZE = 100;
+const COMMIT_SEARCH_MAX_PAGES = 30;
+
+function isHubLogCommit_(commit) {
+  const message = commit && commit.commit && commit.commit.message;
+  return typeof message === 'string' && HUB_LOG_COMMIT_PATTERNS.some(p => p.test(message));
+}
+
+// The sha of the newest commit the hub didn't write itself, or null when the
+// repo has none. Throws rather than guess if the search limit is reached.
+function findNewestRealCommitSha_(github, owner, repo) {
+  for (let page = 1; page <= COMMIT_SEARCH_MAX_PAGES; page++) {
+    const { data: commits } = github.repos.listCommits({ owner, repo, per_page: COMMIT_SEARCH_PAGE_SIZE, page });
+    const real = commits.find(c => !isHubLogCommit_(c));
+    if (real) return real.sha;
+    if (commits.length < COMMIT_SEARCH_PAGE_SIZE) return null;
+  }
+  throw new Error(`No commit but the hub's own logs in the last ${COMMIT_SEARCH_MAX_PAGES * COMMIT_SEARCH_PAGE_SIZE} of ${owner}/${repo}`);
+}
+
 function countHubIssuesCreatedTodayUTC(github, owner, repo) {
   const { data } = github.issues.listForRepo({
     owner, repo, state: 'all', labels: HUB_ISSUE_LABEL,
@@ -305,7 +336,8 @@ function processRequest_(reqBody, {
   now,
   spokesOverride,
   tenantsOverride,
-  reviewQueueSheet
+  reviewQueueSheet,
+  latestCommitShaOverride // the poller's, so both review the commit it found
 } = {}) {
   const { owner, repo, mode, callerKey } = reqBody || {};
 
@@ -416,8 +448,7 @@ function processRequest_(reqBody, {
 
   let latestCommitSha = null;
   try {
-    const { data: commits } = github.repos.listCommits({ owner, repo, per_page: 1 });
-    if (commits.length > 0) latestCommitSha = commits[0].sha;
+    latestCommitSha = latestCommitShaOverride || findNewestRealCommitSha_(github, owner, repo);
   } catch (e) {
     latestCommitSha = null;
   }

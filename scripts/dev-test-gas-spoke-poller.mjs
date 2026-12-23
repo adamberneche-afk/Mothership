@@ -232,6 +232,97 @@ function testEndToEndPassesCallerKeyGate() {
   check('a wrong key is a retry, not settled', r2.results[0].outcome === 'retry' && /^401/.test(r2.results[0].detail));
 }
 
+// A repo whose commits page like GitHub's, newest first, and whose log writes
+// become commits - what makes the hub's own commits the newest ones.
+function makeRepoGithub(messages) {
+  const history = messages.map((message, i) => ({ sha: `sha-${i}-${message.slice(0, 6)}`, commit: { message } }));
+  const files = {};
+  const pages = [];
+  return {
+    history, pages,
+    repos: {
+      listCommits: ({ per_page = 30, page = 1 }) => {
+        pages.push(page);
+        return { data: history.slice((page - 1) * per_page, page * per_page) };
+      },
+      getContent: ({ path }) => {
+        if (!files[path]) throw Object.assign(new Error('404 not found'), { status: 404 });
+        return { data: { content: files[path], sha: 's' } };
+      },
+      getCommit: () => ({ data: { files: [{ filename: 'src/x.js', status: 'modified', patch: '@@ -1 +1 @@\n-a\n+b' }] } }),
+      createOrUpdateFileContents: ({ path, message, content }) => {
+        files[path] = content;
+        history.unshift({ sha: `log-${history.length}`, commit: { message } });
+        return { data: {} };
+      }
+    },
+    issues: { listForRepo: () => ({ data: [] }), create: () => ({ data: { html_url: 'x' } }) }
+  };
+}
+
+const LOG = 'chore: log debug decision (no_findings)';
+const USAGE = 'chore: record review_run usage for tenant default';
+
+function testHubLogCommitsArePassedOver() {
+  console.log("the hub's own log commits are passed over, however many there are; look-alikes are not");
+  const ctx = freshContext();
+  const seen = (messages, props = makeProps()) => {
+    const github = makeRepoGithub(messages);
+    const process = stubProcess(() => ({ status: 'Queued' }));
+    let passed = null;
+    const r = ctx.pollSpokes_('debug', baseDeps(github, props, {
+      spokesOverride: [SPOKES[0]],
+      processRequestImpl: (req, deps) => { passed = deps.latestCommitShaOverride; return process(req); }
+    }));
+    const hit = github.history.find((c) => c.sha === passed);
+    return { github, props, passed, message: hit && hit.commit.message, result: r.results[0], reviews: process.calls.length };
+  };
+
+  const buried = seen([USAGE, LOG, USAGE, 'Real change', 'Older change']);
+  check('the newest real commit is reviewed', buried.message === 'Real change');
+  check('the watermark is that commit', buried.props.getProperty('SPOKE_POLL_LAST_o/a:debug') === buried.passed);
+
+  const deep = seen([...Array(1029).fill(USAGE), 'Deep change']);
+  check('found under 1,029 log commits', deep.message === 'Deep change' && deep.github.pages.length === 11);
+
+  const moved = makeProps({ 'SPOKE_POLL_LAST_o/a:debug': 'sha-0-chore:' });
+  check('a watermark left on a log commit does not hide the real one', seen([LOG, 'Real change'], moved).message === 'Real change');
+
+  ['chore: log debug decision (no_findings) (#12)', `${USAGE}\n\nand a body`, 'chore: stamp gas deploy marker', `Revert "${LOG}"`]
+    .forEach((m) => check(`real: ${JSON.stringify(m)}`, seen([m, 'Older']).message === m));
+
+  const none = seen([LOG, USAGE]);
+  check('only log commits: no-commits, no review', none.result.outcome === 'no-commits' && none.reviews === 0);
+  const past = seen(Array(3100).fill(USAGE));
+  check('past the search limit: an error, no review', past.result.outcome === 'error' && /3000/.test(past.result.detail) && past.reviews === 0);
+}
+
+// The loop itself, through the real enqueue and finalize steps.
+function testAReviewDoesNotTriggerAnother() {
+  console.log('end to end: logging a review adds commits, and the next poll still has nothing to do');
+  const ctx = freshContext();
+  const props = makeProps({ K: 'k-123' });
+  const github = makeRepoGithub(['Real change', 'Older change']);
+  const sheet = makeFakeSheet();
+  const deps = {
+    githubFactory: () => github, hubGithub: github, base64Encode: b64, base64Decode: unb64,
+    config: { scriptProperties: props }, props, spokesOverride: [SPOKES[0]],
+    tenantsOverride: [{ ...TENANTS[0], callerKeyRef: 'env:K' }],
+    reviewQueueSheet: sheet, dryRunOverride: true, now: new Date('2026-12-23T12:00:00Z')
+  };
+  const real = github.history[0].sha;
+  ctx.pollSpokes_('debug', deps);
+  check('the real commit is queued', sheet._rows.length === 1 && sheet._rows[0][4] === real);
+  ctx.finalizeReviewResult_({ owner: 'o', repo: 'a', mode: 'debug', commitSha: real,
+    rawContent: JSON.stringify({ has_findings: false, action_summary: '', code_patch: '', value_impact: { reasoning: '' } }) }, deps);
+  check('finishing it put a log commit on top', github.history[0].sha !== real && /^chore: /.test(github.history[0].commit.message));
+  check('the next poll is unchanged', ctx.pollSpokes_('debug', deps).results[0].outcome === 'unchanged' && sheet._rows.length === 1);
+
+  // A request to doPost() has no poller to find the commit for it.
+  const direct = ctx.processRequest_({ owner: 'o', repo: 'a', mode: 'debug', callerKey: 'k-123' }, deps);
+  check('a direct request is already decided for the same commit', /^Already decided/.test(direct.body.reason || ''));
+}
+
 // The live hub's state before this fix: tenants.json gives "default" a
 // callerKeyRef, but DEFAULT_TENANT_CALLER_KEY was never set, and caller
 // auth failed open. It now fails closed, so the poller's own request is
@@ -305,6 +396,8 @@ function testPausedPollDoesNothing() {
 }
 
 testPausedPollDoesNothing();
+testHubLogCommitsArePassedOver();
+testAReviewDoesNotTriggerAnother();
 testNewCommitQueuedAdvancesWatermark();
 testWatermarkIsPerMode();
 testAlreadyDecidedSettles();
