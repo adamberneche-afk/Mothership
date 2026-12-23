@@ -117,6 +117,34 @@ section('the committed tree is already in sync');
   check('--check exits 0 on a clean tree', res.status === 0, res.out);
 }
 
+section('a pin Dependabot moved is not drift; anything else on the line is');
+{
+  const dir = freshRepo();
+  try {
+    const target = '.github/workflows/doctor.yml';
+    const original = readFileSync(join(dir, target), 'utf8');
+    const pin = /actions\/checkout@[0-9a-f]{40} # v[\w.]+/;
+    const write = (to) => {
+      const mutated = original.replace(pin, to);
+      check(`the change to ${to.slice(0, 32)} landed`, mutated !== original);
+      writeFileSync(join(dir, target), mutated);
+    };
+
+    write(`actions/checkout@${'b'.repeat(40)} # v8.0.0`);
+    const bumped = py(dir, ['--check'], { allowFail: true });
+    check('--check accepts a moved pin', bumped.status === 0, bumped.out);
+    py(dir, []);
+    check('a plain sync still copies the new pin', installerOutput(dir, target).includes(`actions/checkout@${'b'.repeat(40)} # v8.0.0`));
+
+    write('actions/checkout@v8');
+    check('a bare tag is drift', py(dir, ['--check'], { allowFail: true }).status === 1);
+    write(`someone/checkout@${'b'.repeat(40)} # v8.0.0`);
+    check('a different action is drift', py(dir, ['--check'], { allowFail: true }).status === 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 // ── Detecting and repairing real drift ───────────────────────────
 
 section('drift in a file full of backslash escapes is detected and repaired exactly');
