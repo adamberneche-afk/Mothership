@@ -86,6 +86,9 @@ function freshRepo() {
   execFileSync('tar', ['-x', '-C', dir], { input: tar });
   cpSync(join(repoRoot, SCRIPT), join(dir, SCRIPT));
   cpSync(join(repoRoot, 'setup_hub.py'), join(dir, 'setup_hub.py'));
+  // The tracked files as they are now, like setup_hub.py above, so an
+  // uncommitted change to one isn't read as drift.
+  trackedPaths.forEach((p) => cpSync(join(repoRoot, p), join(dir, p)));
   return dir;
 }
 

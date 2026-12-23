@@ -3,7 +3,9 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "test": "for f in scripts/dev-test-*.mjs; do node \"$f\" || exit 1; done"
+    "test": "for f in scripts/dev-test-*.mjs; do node \"$f\" || exit 1; done",
+    "check": "node scripts/check-all.mjs",
+    "check:fast": "node scripts/check-all.mjs --fast"
   },
   "dependencies": {
     "@octokit/auth-app": "^6.1.4",

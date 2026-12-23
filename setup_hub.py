@@ -4031,7 +4031,22 @@ jobs:
         # 5. INFRASTRUCTURE
         {
             "path": "package.json",
-            "content": "{\n  \"name\": \"ai-cto-hub\",\n  \"version\": \"1.0.0\",\n  \"type\": \"module\",\n  \"scripts\": {\n    \"test\": \"for f in scripts/dev-test-*.mjs; do node \\\"$f\\\" || exit 1; done\"\n  },\n  \"dependencies\": {\n    \"@octokit/auth-app\": \"^6.1.4\",\n    \"@octokit/rest\": \"^22.0.1\",\n    \"resend\": \"^4.8.0\",\n    \"stripe\": \"^17.7.0\"\n  }\n}",
+            "content": """{
+  "name": "ai-cto-hub",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "test": "for f in scripts/dev-test-*.mjs; do node \\"$f\\" || exit 1; done",
+    "check": "node scripts/check-all.mjs",
+    "check:fast": "node scripts/check-all.mjs --fast"
+  },
+  "dependencies": {
+    "@octokit/auth-app": "^6.1.4",
+    "@octokit/rest": "^22.0.1",
+    "resend": "^4.8.0",
+    "stripe": "^17.7.0"
+  }
+}""",
         },
         {
             "path": ".gitignore",
