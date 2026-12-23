@@ -69,17 +69,17 @@ function makeFakeGithub({
       getContent: ({ owner, repo, path }) => {
         calls.getContent.push(path);
         if (path === 'ai_decision_log.json') {
-          if (currentLog === null) throw new Error('404 not found');
+          if (currentLog === null) throw Object.assign(new Error('404 not found'), { status: 404 });
           return { data: { content: b64(JSON.stringify(currentLog)), sha: currentSha } };
         }
         if (path === 'lessons.md' || path === 'NORTH_STAR.md') {
-          if (missingLocalFiles.includes(path)) throw new Error('404 not found');
+          if (missingLocalFiles.includes(path)) throw Object.assign(new Error('404 not found'), { status: 404 });
           return { data: { content: b64(`fake content of ${path}`) } };
         }
         if (owner === hubOwner && repo === hubRepo && hubFiles.has(path)) {
           return { data: { content: b64('fake hub context') } };
         }
-        throw new Error('404 not found');
+        throw Object.assign(new Error('404 not found'), { status: 404 });
       },
       createOrUpdateFileContents: (params) => {
         calls.createOrUpdateFileContents.push(params);
@@ -130,14 +130,14 @@ function makeFakeHubGithub({ hubOwner = 'adamberneche-afk', hubRepo = 'Mothershi
     _writes: writes,
     repos: {
       getContent: ({ owner, repo, path }) => {
-        if (owner !== hubOwner || repo !== hubRepo) throw new Error('404 not found');
+        if (owner !== hubOwner || repo !== hubRepo) throw Object.assign(new Error('404 not found'), { status: 404 });
         if (hubFiles[path] !== undefined) return { data: { content: b64(hubFiles[path]) } };
         if (path.startsWith('usage/')) {
           const tenantId = path.replace(/^usage\//, '').replace(/\.json$/, '');
-          if (!logs[tenantId]) throw new Error('404 not found');
+          if (!logs[tenantId]) throw Object.assign(new Error('404 not found'), { status: 404 });
           return { data: { content: b64(JSON.stringify(logs[tenantId])), sha: `sha-${tenantId}` } };
         }
-        throw new Error('404 not found'); // spokes.json/tenants.json: use spokesOverride/tenantsOverride in tests instead
+        throw Object.assign(new Error('404 not found'), { status: 404 }); // spokes.json/tenants.json: use spokesOverride/tenantsOverride in tests instead
       },
       createOrUpdateFileContents: (params) => {
         writes.push(params);

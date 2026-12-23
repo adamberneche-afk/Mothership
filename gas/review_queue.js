@@ -553,13 +553,33 @@ function runLearningQueueCanary_(deps) {
 // installReviewQueueTriggers() below, by handler NAME (these two), not the
 // DI-taking functions themselves.
 
+// One harvest at a time. A harvest reads the EVALUATED rows, files each
+// one's issue or PR, then marks the row; two overlapping runs (the 5-minute
+// trigger and a run from the editor) would both read a row before either
+// marked it, and file it twice. It takes the user lock, not the script lock
+// the poller holds: every trigger and editor run here is the owner, so the
+// user lock serializes harvests against each other, while a long harvest
+// can't make a weekly poll skip its only run of the week.
+function withHarvestLock_(tag, fn) {
+  const lock = LockService.getUserLock();
+  if (!lock.tryLock(30000)) {
+    Logger.log(tag + ' Another harvest is still running; skipped this run.');
+    return null;
+  }
+  try {
+    return fn();
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 function runHarvestReviewResults(e) {
   requireTriggerOrOwner_(e);
   const config = loadConfig_();
   config.scriptProperties = PropertiesService.getScriptProperties();
   const githubFactory = (token) => makeGithubClient(UrlFetchApp.fetch, token);
   const hubGithub = makeGithubClient(UrlFetchApp.fetch, config.globalGithubToken);
-  harvestReviewResults_({ githubFactory, hubGithub, base64Encode, base64Decode, config });
+  withHarvestLock_('[ReviewQueue]', () => harvestReviewResults_({ githubFactory, hubGithub, base64Encode, base64Decode, config }));
 }
 
 function runHarvestLearningResults(e) {
@@ -568,7 +588,7 @@ function runHarvestLearningResults(e) {
   config.scriptProperties = PropertiesService.getScriptProperties();
   const githubFactory = (token) => makeGithubClient(UrlFetchApp.fetch, token);
   const hubGithub = makeGithubClient(UrlFetchApp.fetch, config.globalGithubToken);
-  harvestLearningResults_({ githubFactory, hubGithub, base64Encode, base64Decode, config });
+  withHarvestLock_('[LearningQueue]', () => harvestLearningResults_({ githubFactory, hubGithub, base64Encode, base64Decode, config }));
 }
 
 // Manual admin actions - run once from the Apps Script IDE's function

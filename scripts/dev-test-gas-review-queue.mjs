@@ -205,7 +205,13 @@ function makeFakeGithubForFinalize() {
   return {
     calls,
     repos: {
-      getContent: ({ path }) => { calls.getContent.push(path); throw new Error('404 not found'); },
+      // The hub's registries exist (empty), as they do in a real hub repo;
+      // every other file (the decision and usage logs) doesn't exist yet.
+      getContent: ({ path }) => {
+        calls.getContent.push(path);
+        if (path === 'spokes.json' || path === 'tenants.json') return { data: { content: b64('[]'), sha: 'registry-sha' } };
+        throw Object.assign(new Error('404 not found'), { status: 404 });
+      },
       createOrUpdateFileContents: (p) => { calls.createOrUpdateFileContents.push(p); return { data: {} }; }
     },
     issues: {

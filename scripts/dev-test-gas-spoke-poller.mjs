@@ -198,7 +198,7 @@ function testEndToEndPassesCallerKeyGate() {
     repos: {
       listCommits: () => ({ data: [{ sha: 'sha-real' }] }),
       getContent: ({ path }) => {
-        if (path === 'ai_decision_log.json') throw new Error('404 not found');
+        if (path === 'ai_decision_log.json') throw Object.assign(new Error('404 not found'), { status: 404 });
         return { data: { content: b64(`content of ${path}`) } };
       },
       getCommit: () => ({ data: { files: [{ filename: 'src/x.js', status: 'modified', patch: '@@ -1 +1 @@\n-a\n+b' }] } }),
@@ -206,7 +206,7 @@ function testEndToEndPassesCallerKeyGate() {
     },
     issues: { listForRepo: () => ({ data: [] }), create: () => ({ data: { html_url: 'x' } }) }
   };
-  const hubGithub = { repos: { getContent: () => { throw new Error('404 not found'); }, createOrUpdateFileContents: () => ({ data: {} }) } };
+  const hubGithub = { repos: { getContent: () => { throw Object.assign(new Error('404 not found'), { status: 404 }); }, createOrUpdateFileContents: () => ({ data: {} }) } };
   const tenants = [{ tenantId: 't', status: 'active', quota: { reviewsPerMonth: null }, callerKeyRef: 'env:TEST_CALLER_KEY' }];
   const r = ctx.pollSpokes_('debug', {
     githubFactory: () => spokeGithub, hubGithub, base64Encode: b64, base64Decode: unb64,
