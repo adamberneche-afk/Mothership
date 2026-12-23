@@ -45,7 +45,8 @@ same as any other outward-facing, semi-reversible action.
 - `mode` - one of `debug`, `hunt`, `refactor`. Reject anything else, matching
   `MODE_INSTRUCTIONS` in `api/autonomous_agent.js`.
 - `commit` (optional) - a specific commit sha to review. Defaults to the
-  spoke's actual latest commit on its default branch, matching what the real
+  newest commit on the spoke's default branch that isn't one of the hub's own
+  log commits (`HUB_LOG_COMMIT_PATTERNS`), matching what the real
   deployed handler would operate on. Pass this explicitly when demonstrating
   or re-running against a specific past commit rather than "whatever's
   latest right now."
@@ -56,8 +57,8 @@ same as any other outward-facing, semi-reversible action.
    `api/autonomous_agent.js` (debug/hunt/refactor) - use its exact task text,
    don't paraphrase it.
 
-2. **Resolve the target commit.** Latest commit on the spoke's default
-   branch, unless `commit` was passed explicitly.
+2. **Resolve the target commit.** Newest commit on the spoke's default
+   branch that isn't one of the hub's own log commits, unless `commit` was passed explicitly.
 
 3. **Resolve the tenant** (multi-tenancy - see `lessons.md`'s multi-tenancy
    entry). Read this hub repo's own `spokes.json` and `tenants.json` off

@@ -44,9 +44,9 @@ function check(name, condition) {
 // Pass an array (even []) to simulate an existing log with that content.
 function makeFakeOctokit({
   decisionLog = null, issuesCreatedToday = [], commitSha = 'abc123', diffFiles,
-  commitAuthorLogin, missingLocalFiles = []
+  commitAuthorLogin, missingLocalFiles = [], commits = commitSha ? [{ sha: commitSha }] : []
 } = {}) {
-  const calls = { issuesCreate: [], getContent: [], createOrUpdateFileContents: [] };
+  const calls = { issuesCreate: [], getContent: [], createOrUpdateFileContents: [], getCommit: [] };
   let currentLog = decisionLog;
   let currentSha = decisionLog !== null ? 'fake-sha-0' : null;
   const files = diffFiles ?? [
@@ -76,13 +76,11 @@ function makeFakeOctokit({
         }
         return { data: {} };
       },
-      listCommits: async () => ({ data: commitSha ? [{ sha: commitSha }] : [] }),
-      getCommit: async () => ({
-        data: {
-          files,
-          ...(commitAuthorLogin ? { author: { login: commitAuthorLogin } } : {})
-        }
-      })
+      listCommits: async ({ per_page, page }) => ({ data: commits.slice((page - 1) * per_page, page * per_page) }),
+      getCommit: async ({ ref }) => {
+        calls.getCommit.push(ref);
+        return { data: { files, ...(commitAuthorLogin ? { author: { login: commitAuthorLogin } } : {}) } };
+      }
     },
     issues: {
       listForRepo: async () => ({ data: issuesCreatedToday }),
@@ -219,6 +217,20 @@ async function testDryRunNeverCreatesIssue() {
 }
 
 // --- Sprint 0: live mode respects the rate cap ------------------------------
+
+async function testHubLogCommitsArePassedOver() {
+  console.log("the hub's own log commits are passed over, across pages, to the newest real commit");
+  const commits = [
+    ...Array.from({ length: 150 }, (_, i) => ({ sha: `log-${i}`, commit: { message: i % 2 ? 'chore: log debug decision (no_findings)' : 'chore: record review_run usage for tenant default' } })),
+    { sha: 'real', commit: { message: 'Real change' } }
+  ];
+  const octokit = makeFakeOctokit({ commits });
+  await processRequest(
+    { owner: 'o', repo: 'r', mode: 'debug', callerKey: 'generic-caller-key' },
+    { octokitFactory: makeFakeOctokitFactory(octokit), fetchImpl: makeFakeFetch(FINDING_JSON), dryRunOverride: true, spokesOverride: GENERIC_SPOKE, tenantsOverride: GENERIC_TENANT }
+  );
+  check('the diff read is the real commit', octokit.calls.getCommit.join() === 'real');
+}
 
 async function testRateCapBlocksAtLimit() {
   console.log('Sprint 0: live mode blocks once the daily cap is reached');
@@ -741,6 +753,7 @@ async function testLocalContextIsTheNoneFoundFallbackWhenBothFilesAreMissing() {
 
 async function main() {
   await testDryRunNeverCreatesIssue();
+  await testHubLogCommitsArePassedOver();
   await testRateCapBlocksAtLimit();
   await testRateCapAllowsUnderLimit();
   await testNoFindingsResponseCarriesDryRun();
