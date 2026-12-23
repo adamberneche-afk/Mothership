@@ -32,11 +32,18 @@
 // (read it with showSpokePollStatus() from the editor), so a poller that is
 // running but doing nothing useful shows why, rather than looking idle.
 //
+// Pausing. Script Property SPOKE_POLL_PAUSED = "true" (settings page) makes
+// every poll record that it was paused and stop there, with the triggers
+// left installed. No watermark moves, so clearing it resumes with each
+// spoke's latest commit. It pauses polling only: a request to doPost() and
+// the harvest of rows already queued carry on.
+//
 // Known limit, same as the heartbeat it replaces: it reviews each spoke's
 // latest commit, not every commit since the last poll.
 
 const SPOKE_POLL_WATERMARK_PREFIX = 'SPOKE_POLL_LAST_';
 const SPOKE_POLL_STATUS_KEY = 'SPOKE_POLL_STATUS';
+const SPOKE_POLL_PAUSED_KEY = 'SPOKE_POLL_PAUSED';
 const SPOKE_POLL_MODES = ['debug', 'hunt', 'refactor'];
 
 function spokePollWatermarkKey_(owner, repo, mode) {
@@ -139,10 +146,21 @@ function buildHubDeps_() {
   };
 }
 
+function isSpokePollPaused_(props) {
+  return String(props.getProperty(SPOKE_POLL_PAUSED_KEY) || '').trim().toLowerCase() === 'true';
+}
+
 // Trigger handlers: a time-driven trigger calls a function with no
 // arguments, so each mode gets its own. The script lock keeps a slow run
 // from overlapping the next one.
 function runSpokePoll_(mode) {
+  const props = PropertiesService.getScriptProperties();
+  if (isSpokePollPaused_(props)) {
+    const record = { at: new Date().toISOString(), mode, paused: true, results: [] };
+    props.setProperty(SPOKE_POLL_STATUS_KEY, JSON.stringify(record));
+    Logger.log(`[SpokePoller] ${mode}: polling is paused (${SPOKE_POLL_PAUSED_KEY} is true); nothing was checked.`);
+    return record;
+  }
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(30000)) {
     Logger.log(`[SpokePoller] ${mode}: another poll is still running; skipped.`);
@@ -164,7 +182,9 @@ function pollSpokesRefactor(e) { requireTriggerOrOwner_(e); return runSpokePoll_
 // What the last run did, per spoke - run from the editor's function picker.
 function showSpokePollStatus() {
   requireOwner_();
-  const raw = PropertiesService.getScriptProperties().getProperty(SPOKE_POLL_STATUS_KEY);
+  const props = PropertiesService.getScriptProperties();
+  if (isSpokePollPaused_(props)) Logger.log(`[SpokePoller] Polling is PAUSED. Set ${SPOKE_POLL_PAUSED_KEY} to false to resume.`);
+  const raw = props.getProperty(SPOKE_POLL_STATUS_KEY);
   Logger.log(raw ? raw : '[SpokePoller] No poll has run yet. Run installSpokePollerTriggers(), then pollSpokesDebug() once by hand.');
   return raw ? JSON.parse(raw) : null;
 }

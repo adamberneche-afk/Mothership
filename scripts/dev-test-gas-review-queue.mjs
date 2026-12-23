@@ -300,7 +300,7 @@ function testLivenessNowWrappersLoadConfigAndLogASentence() {
   });
   const rq = makeFakeSheet([
     ['Timestamp', 'Owner', 'Repo', 'Mode', 'CommitSha', 'ReadyStatus', 'PromptText', 'GeminiFullOutput'],
-    [new Date(Date.now() - 10 * 60 * 1000), '_fixture', '_fixture', 'debug', 'sha1', 'READY', 'prompt', '']
+    [new Date(Date.now() - 10 * 60 * 1000), 'o', 'r', 'debug', 'sha1', 'READY', 'prompt', '']
   ]);
   const lq = makeFakeSheet([['Timestamp', 'Kind', 'TenantId', 'ReadyStatus', 'PromptText', 'GeminiFullOutput', 'ContextJson']]);
   ctx.SpreadsheetApp = makeFakeSpreadsheetApp({ 'sheet-1': makeFakeSpreadsheet({ ReviewQueue: rq, LearningQueue: lq }) });
@@ -316,7 +316,7 @@ function testLivenessNowWrappersLoadConfigAndLogASentence() {
 
   rq._rows[1][5] = 'READY';
   ctx.runReviewQueueLivenessNow();
-  check('logs the missing EVALUATED write as its own case', /still READY - the Flow's update step must also set ReadyStatus to EVALUATED/.test(logged()));
+  check('logs the missing EVALUATED write as its own case', /have an answer but ReadyStatus is not EVALUATED/.test(logged()));
 
   ctx.runLearningQueueLivenessNow();
   check('the learning wrapper reports an empty queue', /\[LearningQueue\] Liveness: The queue is empty/.test(logged()));

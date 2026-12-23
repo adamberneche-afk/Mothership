@@ -15,11 +15,11 @@
 //
 // Usage: node scripts/dev-test-deploy-drift.mjs
 
-import { expectedDeployMarker } from './deploy-drift-expected-marker.js';
+import { expectedDeployMarker, GAS_PROJECT_FILES } from './deploy-drift-expected-marker.js';
 import { stamp, MARKER_FILE, MARKER_CONSTANT } from './deploy-drift-stamp.js';
 import { evaluateReport, buildDriftIssueBody, publishDriftStatus } from './deploy-drift.js';
 import { execFileSync } from 'child_process';
-import { mkdtempSync, writeFileSync, mkdirSync, rmSync, readFileSync } from 'fs';
+import { mkdtempSync, writeFileSync, mkdirSync, rmSync, readFileSync, readdirSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 
@@ -312,7 +312,19 @@ async function testPublishDriftStatusLeavesAnAlreadyClosedIssueAloneOnAMatch() {
   check('nothing was updated or commented', octokit.calls.update.length === 0 && octokit.calls.createComment.length === 0);
 }
 
+// The list is explicit, so a new gas/ file has to be added by hand; a missing
+// one means a change to it alone never shows up as drift.
+function testEveryDeployedFileIsTracked() {
+  console.log('GAS_PROJECT_FILES lists every deployed gas/ file');
+  const deployed = readdirSync(new URL('../gas/', import.meta.url))
+    .filter((f) => (f.endsWith('.js') && f !== 'deploy_version_marker.js') || f === 'appsscript.json')
+    .map((f) => `gas/${f}`);
+  const missing = deployed.filter((f) => !GAS_PROJECT_FILES.includes(f));
+  check(`none missing (${missing.join(', ') || 'ok'})`, deployed.length > 5 && missing.length === 0);
+}
+
 async function main() {
+  testEveryDeployedFileIsTracked();
   testExpectedMarkerAgreesWithAnIndependentGitLog();
   testExpectedMarkerPicksTheMostRecentCommitAcrossMultipleFiles();
   testExpectedMarkerExcludesUntrackedFilesFromTheFileList();

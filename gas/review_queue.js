@@ -54,7 +54,8 @@
 // project's version of the same backstop cas-ccps's checkFlow2Liveness()
 // provides: distinguishes "no Flow has ever answered" from "the Flow is
 // slow" from "the Flow is erroring" - something a green Studio checkmark
-// alone cannot.
+// alone cannot. flow_monitor.js runs both every hour and emails the owner
+// once when a Flow stops answering.
 
 const QUEUE_TAB_REVIEW = 'ReviewQueue';
 const QUEUE_TAB_LEARNING = 'LearningQueue';
@@ -268,63 +269,108 @@ function harvestLearningResults_(deps) {
   return { harvested };
 }
 
-const LIVENESS_ZERO_REPORT = { ready: 0, answered: 0, everAnswered: false, oldestReadyMins: 0, stuckAtReady: 0 };
+// A row this long without an answer is overdue. The Flow normally answers in
+// minutes; two hours leaves room for a slow stretch without crying wolf.
+const FLOW_OVERDUE_MINS = 120;
 
-// FIX (found by reviewing KOS's own cas-ccps Flow-doctrine tooling, not a
-// live incident here yet): a Flow's "update row" step can write
-// GeminiFullOutput and forget to also set ReadyStatus = "EVALUATED" in
-// that same step - harvestReviewResults_()/harvestLearningResults_() only
-// ever scan for ReadyStatus === "EVALUATED" (see their own loops above),
-// so a row with real output sitting right there, still at "READY", is
-// never picked up - forever. This function used to count any row with
-// non-empty output as simply "answered," which would have reported that
-// exact failure mode as healthy - the identical bug KOS's own
-// checkFlow2Binding() found and fixed for cas-ccps's Flow 2. Reported
-// here as its own `stuckAtReady` count, and logged with the same
-// actionable guidance that fix's own comment gives, rather than folded
-// silently into `answered`.
-function checkQueueLiveness_(sheet, statusColIdx, outputColIdx, timestampColIdx) {
+function emptyLivenessReport_() {
+  return {
+    ready: 0,            // waiting for an answer
+    answered: 0,         // answered and usable
+    everAnswered: false, // the Flow has written at least one answer the hub picked up
+    oldestReadyMins: 0,
+    stuckAtReady: 0,     // has an answer, but ReadyStatus never reached EVALUATED
+    emptyOutput: 0,      // marked done with nothing in the output column
+    harvestFailed: 0,    // answered, but the hub failed to process it (ERROR_HARVEST_FAILED)
+    unreadableTime: 0,   // unanswered rows whose Timestamp isn't a date
+    overdue: 0,          // unanswered past FLOW_OVERDUE_MINS, with no answer to any later row
+    missed: 0,           // the same, but the Flow has answered a later row since
+    testWaiting: 0,      // the installable fixture row; in none of the counts above
+    testAnswered: 0
+  };
+}
+
+// 'canary' (the hub answers those rows itself), 'fixture', or 'real'.
+function reviewRowKind_(row) {
+  if (row[RQ.MODE] === 'canary') return 'canary';
+  return row[RQ.OWNER] === FIXTURE_MARKER && row[RQ.REPO] === FIXTURE_MARKER ? 'fixture' : 'real';
+}
+
+function learningRowKind_(row) {
+  if (row[LQ.TENANT_ID] === 'canary') return 'canary';
+  return row[LQ.TENANT_ID] === FIXTURE_MARKER ? 'fixture' : 'real';
+}
+
+// What one row says about the Flow. Harvest only picks up the literal
+// EVALUATED, so an answer under any other unfinished status is stuck: the
+// Flow's update step wrote the output and not the status.
+function livenessRowState_(status, hasOutput) {
+  if (status === 'ERROR_HARVEST_FAILED') return 'harvestFailed';
+  if (status === 'ERROR_EMPTY_OUTPUT') return 'emptyOutput';
+  if (status === 'HARVESTED') return 'answered';
+  if (status === 'EVALUATED') return hasOutput ? 'answered' : 'emptyOutput';
+  if (hasOutput) return 'stuckAtReady';
+  return status === 'READY' ? 'ready' : 'ignored';
+}
+
+// Rows are appended, so sheet order is queue order: a row below another was
+// queued after it. Only the hub's enqueue time is recorded, never when an
+// answer landed, which is why "since the last answer" is read off row order.
+function checkQueueLiveness_(sheet, { statusCol, outputCol, timestampCol, rowKind }) {
   const data = sheet.getDataRange().getValues();
-  const report = { ready: 0, answered: 0, everAnswered: false, oldestReadyMins: 0, stuckAtReady: 0 };
+  const report = emptyLivenessReport_();
   const nowMs = Date.now();
   for (let i = 1; i < data.length; i++) {
     const row = data[i];
-    const hasOutput = String(row[outputColIdx] || '').trim() !== '';
-    const status = String(row[statusColIdx] || '').trim();
-
-    if (hasOutput && status === 'READY') {
-      report.stuckAtReady++;
+    const kind = rowKind(row);
+    if (kind === 'canary') continue;
+    const hasOutput = String(row[outputCol] || '').trim() !== '';
+    const state = livenessRowState_(String(row[statusCol] || '').trim(), hasOutput);
+    if (state === 'ignored') continue;
+    if (kind === 'fixture') {
+      if (state === 'answered' || state === 'harvestFailed') report.testAnswered++;
+      else report.testWaiting++;
       continue;
     }
-    if (hasOutput) { report.answered++; report.everAnswered = true; continue; }
-    if (status !== 'READY') continue;
-    report.ready++;
-    const ageMins = Math.round((nowMs - new Date(row[timestampColIdx]).getTime()) / 60000);
-    if (ageMins > report.oldestReadyMins) report.oldestReadyMins = ageMins;
-  }
 
-  if (report.stuckAtReady > 0) {
-    Logger.log('[ReviewQueue] ' + report.stuckAtReady + ' row(s) have a real answer in the output ' +
-      'column but ReadyStatus never advanced past READY - harvest will never pick these up. The ' +
-      'Flow\'s "update spreadsheet row" step needs to write the output column AND set ReadyStatus ' +
-      'to the literal "EVALUATED", both in the same step. Change nothing else about the row.');
+    report[state]++;
+    if (state === 'answered' || state === 'harvestFailed') {
+      report.everAnswered = true;
+      report.missed += report.overdue;
+      report.overdue = 0;
+      continue;
+    }
+    // Unanswered. An unreadable time can't show the row is recent, so it
+    // counts as overdue instead of dropping out of the check.
+    const queuedMs = new Date(row[timestampCol]).getTime();
+    if (isNaN(queuedMs)) {
+      report.unreadableTime++;
+      report.overdue++;
+      continue;
+    }
+    const ageMins = Math.round((nowMs - queuedMs) / 60000);
+    if (state === 'ready' && ageMins > report.oldestReadyMins) report.oldestReadyMins = ageMins;
+    if (ageMins >= FLOW_OVERDUE_MINS) report.overdue++;
   }
-
   return report;
 }
 
 function checkReviewQueueLiveness_(config) {
   const ss = openQueueSpreadsheet_(config);
-  if (!ss) return { ...LIVENESS_ZERO_REPORT };
+  if (!ss) return emptyLivenessReport_();
   const sheet = ensureQueueTab_(ss, QUEUE_TAB_REVIEW, RQ_HEADERS);
-  return checkQueueLiveness_(sheet, RQ.READY_STATUS, RQ.GEMINI_FULL_OUTPUT, RQ.TIMESTAMP);
+  return checkQueueLiveness_(sheet, {
+    statusCol: RQ.READY_STATUS, outputCol: RQ.GEMINI_FULL_OUTPUT, timestampCol: RQ.TIMESTAMP, rowKind: reviewRowKind_
+  });
 }
 
 function checkLearningQueueLiveness_(config) {
   const ss = openQueueSpreadsheet_(config);
-  if (!ss) return { ...LIVENESS_ZERO_REPORT };
+  if (!ss) return emptyLivenessReport_();
   const sheet = ensureQueueTab_(ss, QUEUE_TAB_LEARNING, LQ_HEADERS);
-  return checkQueueLiveness_(sheet, LQ.READY_STATUS, LQ.GEMINI_FULL_OUTPUT, LQ.TIMESTAMP);
+  return checkQueueLiveness_(sheet, {
+    statusCol: LQ.READY_STATUS, outputCol: LQ.GEMINI_FULL_OUTPUT, timestampCol: LQ.TIMESTAMP, rowKind: learningRowKind_
+  });
 }
 
 // checkQueueBinding_ - compares a tab's actual header row (row 1) against
@@ -626,10 +672,24 @@ function runLearningQueueCanaryNow() {
 // sentence a person can act on, not just the raw counts.
 function describeLiveness_(report, queueConfigured) {
   if (!queueConfigured) return 'No queue spreadsheet: QUEUE_SHEET_ID is not set, so there is nothing to check yet.';
-  if (report.stuckAtReady > 0) return report.stuckAtReady + ' row(s) have an answer but are still READY - the Flow\'s update step must also set ReadyStatus to EVALUATED.';
-  if (report.everAnswered) return 'A Flow has answered: ' + report.answered + ' answered row(s), ' + report.ready + ' waiting' + (report.ready ? ' (oldest ' + report.oldestReadyMins + ' min)' : '') + '.';
-  if (report.ready > 0) return 'No Flow has answered yet: ' + report.ready + ' row(s) waiting, oldest ' + report.oldestReadyMins + ' min.';
-  return 'The queue is empty: nothing waiting and nothing answered.';
+  const waiting = report.ready + ' waiting' + (report.ready ? ' (oldest ' + report.oldestReadyMins + ' min)' : '');
+  const parts = [];
+  if (report.overdue > 0 && report.everAnswered) {
+    parts.push('The Flow has stopped answering: ' + report.overdue + ' row(s) queued since its last answer are overdue; ' + waiting + '.');
+  } else if (report.everAnswered) {
+    parts.push('A Flow has answered: ' + report.answered + ' answered row(s), ' + waiting + '.');
+  } else if (report.ready > 0) {
+    parts.push('No Flow has answered yet: ' + report.ready + ' row(s) waiting, oldest ' + report.oldestReadyMins + ' min.');
+  } else if (report.stuckAtReady + report.emptyOutput === 0) {
+    parts.push('The queue is empty: nothing waiting and nothing answered.');
+  }
+  if (report.stuckAtReady > 0) parts.push(report.stuckAtReady + ' row(s) have an answer but ReadyStatus is not EVALUATED - the Flow\'s update step must set both on the same row.');
+  if (report.emptyOutput > 0) parts.push(report.emptyOutput + ' row(s) were marked done with no answer in GeminiFullOutput.');
+  if (report.harvestFailed > 0) parts.push(report.harvestFailed + ' answer(s) could not be processed by the hub (ERROR_HARVEST_FAILED); see the harvest run\'s log.');
+  if (report.missed > 0) parts.push(report.missed + ' older row(s) were never answered, though later ones were.');
+  if (report.unreadableTime > 0) parts.push(report.unreadableTime + ' unanswered row(s) have an unreadable Timestamp and count as overdue or missed.');
+  if (report.testWaiting + report.testAnswered > 0) parts.push('Test row: ' + (report.testAnswered ? 'answered' : 'not answered yet') + '.');
+  return parts.join(' ');
 }
 
 function runReviewQueueLivenessNow() {
@@ -638,7 +698,7 @@ function runReviewQueueLivenessNow() {
   config.scriptProperties = PropertiesService.getScriptProperties();
   // Checked here rather than left to openQueueSpreadsheet_, which would
   // create a new spreadsheet: a check should not change what it checks.
-  const report = config.queueSheetId ? checkReviewQueueLiveness_(config) : { ...LIVENESS_ZERO_REPORT };
+  const report = config.queueSheetId ? checkReviewQueueLiveness_(config) : emptyLivenessReport_();
   Logger.log('[ReviewQueue] Liveness: ' + describeLiveness_(report, !!config.queueSheetId) + ' ' + JSON.stringify(report));
   return report;
 }
@@ -649,7 +709,7 @@ function runLearningQueueLivenessNow() {
   config.scriptProperties = PropertiesService.getScriptProperties();
   // Checked here rather than left to openQueueSpreadsheet_, which would
   // create a new spreadsheet: a check should not change what it checks.
-  const report = config.queueSheetId ? checkLearningQueueLiveness_(config) : { ...LIVENESS_ZERO_REPORT };
+  const report = config.queueSheetId ? checkLearningQueueLiveness_(config) : emptyLivenessReport_();
   Logger.log('[LearningQueue] Liveness: ' + describeLiveness_(report, !!config.queueSheetId) + ' ' + JSON.stringify(report));
   return report;
 }
