@@ -1,6 +1,6 @@
 # Session Handoff — 2026-09-06
 
-*Last updated 2026-11-01 (the hub is deployed; see that day's banner). The dated update notes below are cumulative — read them in order; the original 09-06 body is kept as the record of what prompted all of it, not as current status.*
+*Last updated 2026-12-23 (five merged PRs; three wait on one hub deploy: see that day's banner and "Start here" step 1). The dated update notes below are cumulative — read them in order; the original 09-06 body is kept as the record of what prompted all of it, not as current status.*
 
 Written for whoever (human or a fresh Claude Code session) picks this up next. Read the "Start here" section first — everything else is context for *why*, not things to do before that.
 
@@ -42,13 +42,39 @@ Written for whoever (human or a fresh Claude Code session) picks this up next. R
 > - `ADMIN_SETTINGS_TOKEN` is already set (the deploy uses it). For the monthly `recursive-learning.yml` to pass, Mothership's `ADMIN_SETTINGS_TOKEN` and `APPS_SCRIPT_URL` repository secrets must be set; `APPS_SCRIPT_URL` never was (item 1).
 > - `self-reflect.yml` still sends `TENANT_CALLER_KEY`; it passes only if that repository secret equals the new property.
 
+> **Update (2026-12-23):** Five PRs came out of a review of KOS's recent work. All are merged; three change the hub and **wait on one deploy ("Start here" step 1)**.
+>
+> | PR | What it does | Deploy? |
+> |---|---|---|
+> | #95 | Every public function in `gas/` checks its caller. Before it, anyone with the web app URL could call internal functions and read the hub's config, GitHub token included. | Yes |
+> | #98 | A failed read is an error, never empty data; harvests run one at a time. | Yes |
+> | #99 | Every GitHub Action is pinned to a commit; actionlint runs on every PR. | No |
+> | #101 | `gas/flow_monitor.js` emails the owner once when a Flow stops answering; `SPOKE_POLL_PAUSED` pauses polling. | Yes |
+> | #102 | `npm run check` runs CI's pull-request checks from one command. | No |
+>
+> What GitHub showed that day (read, not assumed):
+> - **None of the three was live at 05:59 UTC.** The hub's daily report gave marker `66a06fa` (2026-11-02), which predates #95. That marker can't say whether #85 (the 2026-11-07 caller-auth fix) is live, because #85 never stamped it. No later report had come in when this was written; issue #78 closes itself once one matches.
+> - **The ReviewQueue Flow is answering.** `ai_decision_log.json` gained review decisions every six hours through 12:28 UTC and a weekly hunt at 13:03 (item 30).
+> - **But the hub is mostly reviewing its own log commits.** Of 211 Mothership reviews since 2026-11-02, 205 were of its own `chore: log` and `chore: record` commits; for KOS it was 123 of 211. Every one of the 422 found nothing (item 36).
+> - **Still failing:** `health-report` and `collect-issue-feedback` on `401 Bad credentials` (item 29), and `self-reflect` and `recursive-learning`, whose causes were not re-checked.
+> - **On hold by the owner's instruction:** any change to Argoloth or TSO, including removing `call-hub.yml` and syncing the newly pinned floor workflows.
+
 ---
 
 ## Start here: manual steps only the repo owner can do
 
 Nothing below is a technical blocker — all of it is code that is merged and waiting on a credential or a console click.
 
-**1. ✅ Done 2026-11-01 — the hub is deployed and polling (see that day's banner).** What remains from this step: one more `--hub latest` from a fresh ZIP for the manifest fix, `showSpokePollStatus()` for Argoloth and TSO, and building the Flow (item 30). The original step, kept for reference: **Turn on the pull model: one run of `run.js` on your machine (2026-10-31).** Everything is merged (Mothership #73–#75, KOS #348). No token needs rotating: the poller uses the hub's own `GLOBAL_GITHUB_TOKEN` Script Property, which works.
+**1. Deploy the hub (2026-12-23).** One run covers #95, #98 and #101, and #85 if it isn't live yet. None of it has been tested on the live hub.
+   1. **First, check that `DEFAULT_TENANT_CALLER_KEY` is set** in the hub's Script Properties. Since #85 a missing key makes every poll a 401 `retry`, so nothing is queued. The Flow monitor would not notice: an empty queue looks healthy to it.
+   2. Run `node run.js --hub latest` from KOS.
+   3. Straight after, run `checkFlowsAnswering` in the Apps Script editor and accept the permission prompt (reading the owner's address, sending mail). The hub's triggers and web app may fail until this is done.
+   4. If the deploy said the triggers weren't installed, run `installFlowMonitorTrigger`.
+   5. Run `pollSpokesDebug`, then `showSpokePollStatus`. Every active spoke should read `settled` or `unchanged`.
+   6. **Replace `GLOBAL_GITHUB_TOKEN`** on the settings page and revoke the old one. It was readable by anyone with the web app URL until #95 is live, so do this after the deploy, not before.
+   7. Run `runReportDeployVersionNow` to send a version report without waiting for the daily one. A match closes issue #78.
+
+**Earlier: the first deploy. ✅ Done 2026-11-01 — the hub is deployed and polling (see that day's banner).** What remains from this step: one more `--hub latest` from a fresh ZIP for the manifest fix, `showSpokePollStatus()` for Argoloth and TSO, and building the Flow (item 30). The original step, kept for reference: **Turn on the pull model: one run of `run.js` on your machine (2026-10-31).** Everything is merged (Mothership #73–#75, KOS #348). No token needs rotating: the poller uses the hub's own `GLOBAL_GITHUB_TOKEN` Script Property, which works.
    - If the hub has no `ADMIN_SETTINGS_TOKEN` Script Property yet, add one (a long random string).
    - Create `clasp-registry\mothership-hub\` beside the KOS registry entries: `.clasp.json` (from `clasp clone <the hub's scriptId>`), `deployments.txt` (the hub's existing deployment ID, so its `/exec` URL is kept), `admin-token.txt` (the value above).
    - Download Mothership's zip, then `node run.js --latest --hub latest`. The summary should end `mothership-hub … triggers ok`.
@@ -206,9 +232,15 @@ The whole arc in one place — three banners and an open-items footnote above te
 | 25 | Three new prompt-input paths skip `findSystemText_` (Flow 4 answers, `[ALSO_SHOWN]`, Flow 2 earlier parts) | KOS, cas-ccps (40, 13, 37, 00) | Open, Medium. |
 | 26 | Family Mail Sentinel: one "not family" verdict unlabels a whole thread; scan reads 100 messages then advances its watermark | KOS, cas-ccps (60) | Open, Medium ×2. |
 | 27 | Third parties' cell numbers still in public git history (removed at HEAD in #129) | KOS, leader-hub | Open, Low — owner's call whether to purge. |
-| 28 | Spoke heartbeats (`call-hub.yml`) fail on every run; replaced by the hub's pull model | KOS ↔ Mothership | 🟡 **Live for KOS (2026-11-01); Argoloth and TSO pending.** Built and merged 2026-10-31. KOS's heartbeat never succeeded once (233 of 233 runs). `gas/spoke_poller.js` (Mothership #73) has the hub review every active spoke on its own timer with its own credential. Deploying it and installing its triggers is one owner run: **"Start here" step 1** (`run.js --hub`, KOS #348; install endpoint, Mothership #75). **Then:** once every active spoke reads `settled`/`unchanged`, remove `call-hub.yml` and its two secrets from KOS, Argoloth and TSO. That turns KOS's watchdog green and makes item 15 (TSO's heartbeat silently stopping) moot. **Live (2026-11-01):** deployed (v4, `aa2b62d`), first poll read KOS `settled`; **KOS's `call-hub.yml` is deleted** (KOS #371; its two secrets still to delete by hand). Argoloth and TSO wait on their poll result. **Spoke docs done (2026-10-31):** KOS #349, Argoloth #15 and TSO #2065 tell each repo not to repair `call-hub.yml` and list what its removal touches (for TSO, also `tools/doctor/` and `floor.json`). |
-| 29 | `health-report` and `collect-issue-feedback` still use the stale `GLOBAL_GITHUB_TOKEN` Actions secret | Mothership | Open. Both read every spoke (including private Argoloth), so the built-in token can't replace it. Plan: move them into the hub as Apps Script triggers, like the spoke poller, so they use the token that already works and the Actions secret can be deleted. Stopgap: paste the hub's token into the Actions secret (two copies of one token again). |
-| 30 | The ReviewQueue/LearningQueue Workspace Flow has never been built, so nothing answers queued reviews | Mothership (owner-only) | Open. Studio/Flow has no deploy API, so only the owner can build it (README "Native Workspace Inference" step 2). It mattered little while nothing queued; once the poller is live every active spoke's commits queue automatically and wait at `READY`. `runReviewQueueLivenessNow()` reports it (not the bare `checkReviewQueueLiveness()`, which logs nothing from the editor; fixed 2026-11-02); the canary proves the rest of the pipeline without it. Also open: `thinkos-server` is still `active` in `spokes.json` though its work is parked (item 9) - the owner's call whether the hub should review it. |
+| 28 | Spoke heartbeats (`call-hub.yml`) fail on every run; replaced by the hub's pull model | KOS ↔ Mothership | 🟡 **2026-12-23: Argoloth and TSO are on hold by the owner's instruction;** leave their `call-hub.yml` alone until told otherwise. 🟡 **Live for KOS (2026-11-01); Argoloth and TSO pending.** Built and merged 2026-10-31. KOS's heartbeat never succeeded once (233 of 233 runs). `gas/spoke_poller.js` (Mothership #73) has the hub review every active spoke on its own timer with its own credential. Deploying it and installing its triggers is one owner run: **"Start here" step 1** (`run.js --hub`, KOS #348; install endpoint, Mothership #75). **Then:** once every active spoke reads `settled`/`unchanged`, remove `call-hub.yml` and its two secrets from KOS, Argoloth and TSO. That turns KOS's watchdog green and makes item 15 (TSO's heartbeat silently stopping) moot. **Live (2026-11-01):** deployed (v4, `aa2b62d`), first poll read KOS `settled`; **KOS's `call-hub.yml` is deleted** (KOS #371; its two secrets still to delete by hand). Argoloth and TSO wait on their poll result. **Spoke docs done (2026-10-31):** KOS #349, Argoloth #15 and TSO #2065 tell each repo not to repair `call-hub.yml` and list what its removal touches (for TSO, also `tools/doctor/` and `floor.json`). |
+| 29 | `health-report` and `collect-issue-feedback` still use the stale `GLOBAL_GITHUB_TOKEN` Actions secret | Mothership | **Still failing 2026-12-23**, on the same 401. Open. Both read every spoke (including private Argoloth), so the built-in token can't replace it. Plan: move them into the hub as Apps Script triggers, like the spoke poller, so they use the token that already works and the Actions secret can be deleted. Stopgap: paste the hub's token into the Actions secret (two copies of one token again). |
+| 30 | The ReviewQueue/LearningQueue Workspace Flow has never been built, so nothing answers queued reviews | Mothership (owner-only) | 🟡 **ReviewQueue Flow built and answering (checked 2026-12-23);** the owner's `runReviewQueueLivenessNow` log showed answered rows, and review decisions land every six hours. Not confirmed: the LearningQueue Flow. Original entry: Open. Studio/Flow has no deploy API, so only the owner can build it (README "Native Workspace Inference" step 2). It mattered little while nothing queued; once the poller is live every active spoke's commits queue automatically and wait at `READY`. `runReviewQueueLivenessNow()` reports it (not the bare `checkReviewQueueLiveness()`, which logs nothing from the editor; fixed 2026-11-02); the canary proves the rest of the pipeline without it. Also open: `thinkos-server` is still `active` in `spokes.json` though its work is parked (item 9) - the owner's call whether the hub should review it. |
+| 31 | Deploy #95, #98 and #101, then replace the hub's GitHub token | Mothership (owner-only) | Open. "Start here" step 1. |
+| 32 | Reads that still fail quietly | Mothership | Open, left out of #98: the same functions in `api/`, `gas/recursive_learning.js`'s own reads, and the `listCommits` fallback in `processRequest_`. |
+| 33 | Argoloth's and TSO's copies of the two doc workflows differ from the pinned canonical ones | Argoloth, TSO | On hold with item 28. Mothership's and KOS's match (#99). |
+| 34 | Smaller ideas from the KOS review | Mothership | Not started, not approved: heartbeats checked from outside, sheet columns read by header name, labels on AI output, one `showHubStatus`, settings-page accessibility, coverage-gaps seeing Apps Script triggers, duplicate-code removal, a secret scan. |
+| 35 | Close Dependabot PR #59 | Mothership (owner) | Open. It updates `actions/github-script`, which nothing here uses. #55 and #57 look superseded by #99 too. |
+| 36 | **The hub reviews its own bookkeeping instead of real changes** | Mothership (`gas/autonomous_agent.js`, `gas/spoke_poller.js`) | Open, found 2026-12-23; **fix this next**. Each review commits `ai_decision_log.json` to the reviewed repo, and usage to this one, through the owner's token. The author is therefore the owner, not a bot, and those paths aren't in `EXCLUDED_DIFF_PATH_PREFIXES`, so the skip in `processRequest_` never applies. The poller reads only the latest commit, so the log commit becomes the next thing reviewed and hides real commits under it. Excluding the paths alone is not enough: a skip is logged too, which makes another commit. The poller needs to look past the hub's own commits to the newest real one. |
 
 **Correction, same day:** the first write-up of this in [The Pivot Ledger](https://claude.ai/code/artifact/324d94db-64b1-4e3d-904f-16de245a2f79) led with a documentation-mechanics framing — four fixing commits each cited the exact tracked item they closed, and none of those citations turned into a tracker edit. True, but the repo owner correctly called out that it missed the actual cause: **nobody ran a Mothership-side check on KOS at all for the 19 days between this handoff's 2026-09-21 update and today**, full stop, during which KOS took on ~98 more PRs. On-demand-only auditing (no schedule, by design — see "watch the watchers" in that ledger) means the account's audit function only runs when someone remembers to ask; three weeks of nobody asking is why four already-real fixes sat untracked, not a citation-propagation bug. **The real open item this surfaced**: that ~98-PR window has had no fresh-findings pass the way the prior ~100-commit gap got KOS Audit Docket II. Today's work closed the books on four previously-known items — it did not audit the window that produced them. That's unstarted, not done.
 
@@ -218,7 +250,7 @@ Items 2, 4, 6 and 10 are now resolved (see each row above), and [KOS Audit Docke
 
 ## Repo state as of this handoff
 
-**Updated 2026-11-01.** Mothership and KOS re-verified against GitHub this pass; Argoloth and TSO unchanged since 2026-10-31.
+**Mothership updated 2026-12-23.** The other rows are as of the dates they give and were not re-checked.
 
 > **Correction (2026-10-21):** the Mothership row said PR #65 was "open, green, awaiting merge." It merged 2026-10-10 as `fc9e702`, the same day the row was written — the fourth time this table has gone stale on its own subject, exactly as the 2026-10-10/11 section predicted.
 
@@ -226,7 +258,7 @@ Items 2, 4, 6 and 10 are now resolved (see each row above), and [KOS Audit Docke
 
 | Repo | `main` | Open work from this session |
 |---|---|---|
-| Mothership | `ae788cf` (#77 merged, checked 2026-11-01) | this PR (the manifest fix and the 11-01 record). Live hub: v4 at `aa2b62d`; one redeploy behind once this merges. |
+| Mothership | `8dd75ef` (#102 merged, checked 2026-12-23) | this handoff update. The live hub is behind `main`: item 31. |
 | Argoloth | `c344f65` (#15 merged, checked 2026-10-31) | a one-line test-count fix (150 → 151). All seven floor files byte-identical to the hub's. |
 | KOS | PR #374, `bbd32ee` (checked 2026-11-01) | none from this session. KOS moved #350–#374 on 11-01 on its own, including #371 (`call-hub.yml` deleted) — **history diverged from this session's clone again**, so re-fetch before trusting a local KOS checkout. **History was rewritten after 2026-10-20 more than once** — cite KOS by PR number, never by SHA. Audited through #339 in [KOS Audit Docket IV](https://claude.ai/artifact/5Ty6HdRBxwr2fYYUYuPVX7). |
 | TSO | `b341f6e` (#2065 merged, checked 2026-10-31) | none. |
