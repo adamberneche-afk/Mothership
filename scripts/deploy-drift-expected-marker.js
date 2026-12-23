@@ -28,16 +28,20 @@ import { execFileSync } from 'child_process';
 // does git expect" for the deployed code. Excludes
 // gas/deploy_version_marker.js itself - see that file's own header
 // comment for why (a commit can't embed its own SHA).
+// scripts/dev-test-deploy-drift.mjs fails if a deployed file is missing here.
 export const GAS_PROJECT_FILES = [
   'gas/Code.js',
   'gas/appsscript.json',
   'gas/autonomous_agent.js',
   'gas/constants.js',
   'gas/deploy_version_report.js',
+  'gas/flow_monitor.js',
   'gas/github.js',
+  'gas/owner_guard.js',
   'gas/recursive_learning.js',
   'gas/review_queue.js',
-  'gas/settings.js'
+  'gas/settings.js',
+  'gas/spoke_poller.js'
 ];
 
 // files/cwd are injectable so tests can point this at a scratch git repo

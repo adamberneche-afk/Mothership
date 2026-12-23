@@ -208,7 +208,18 @@ function testCheckConfigShortCircuitsUnsetCredentialsWithoutAnyNetworkCall() {
   check('zero UrlFetchApp calls were made for either', urlFetchApp.calls.length === 0);
 }
 
+function testPauseSwitchSavesAndShowsItsState() {
+  console.log('SPOKE_POLL_PAUSED is a true/false dropdown that says what unset means, and saves');
+  const { context, propertiesService } = loadSettingsWithFakes({ ADMIN_SETTINGS_TOKEN: 'real-secret-token' });
+  const select = () => /<select name="SPOKE_POLL_PAUSED"[\s\S]*?<\/select>/.exec(context.renderSettingsPage_('real-secret-token')._html)[0];
+  check('unset reads as not paused', /currently unset, defaults to false/.test(select()));
+  context.saveSettings('real-secret-token', { SPOKE_POLL_PAUSED: 'true' });
+  check('saving stores it', propertiesService.store.SPOKE_POLL_PAUSED === 'true');
+  check('and the page shows it', /currently true/.test(select()));
+}
+
 function main() {
+  testPauseSwitchSavesAndShowsItsState();
   testNoTokenBootstrapped();
   testWrongTokenIsGenericNotFound();
   testCorrectTokenRendersMaskedForm();

@@ -280,10 +280,31 @@ function testInstallTriggersIsIdempotent() {
 function testOverlappingRunIsSkipped() {
   console.log('a poll that cannot take the script lock skips instead of overlapping');
   const LockService = { getScriptLock: () => ({ tryLock: () => false, releaseLock: () => {} }) };
-  const ctx = freshContext({ LockService });
+  const ctx = freshContext({ LockService, PropertiesService: { getScriptProperties: () => makeProps() } });
   check('returns null without polling', ctx.pollSpokesDebug() === null);
 }
 
+function testPausedPollDoesNothing() {
+  console.log('SPOKE_POLL_PAUSED stops every mode before it reads anything, and says so');
+  const props = makeProps({ SPOKE_POLL_PAUSED: ' True ', 'SPOKE_POLL_LAST_o/a:debug': 'old' });
+  let locked = 0;
+  // No loadConfig_ or UrlFetchApp here: reaching GitHub would throw.
+  const ctx = freshContext({
+    PropertiesService: { getScriptProperties: () => props },
+    LockService: { getScriptLock: () => { locked++; return { tryLock: () => false, releaseLock: () => {} }; } }
+  });
+  ['pollSpokesDebug', 'pollSpokesHunt', 'pollSpokesRefactor'].forEach((fn) => check(`${fn} reports paused`, ctx[fn]().paused === true));
+  check('it stopped before the lock', locked === 0);
+  check('SPOKE_POLL_STATUS says paused', JSON.parse(props._store.SPOKE_POLL_STATUS).paused === true);
+  check('no watermark moved', props._store['SPOKE_POLL_LAST_o/a:debug'] === 'old');
+  ctx.showSpokePollStatus();
+  check('showSpokePollStatus says how to resume', ctx.Logger.lines.some((l) => /PAUSED.*SPOKE_POLL_PAUSED to false/.test(l)));
+
+  props.setProperty('SPOKE_POLL_PAUSED', 'false');
+  check('"false" polls again (it reaches the lock)', ctx.pollSpokesDebug() === null && locked === 1);
+}
+
+testPausedPollDoesNothing();
 testNewCommitQueuedAdvancesWatermark();
 testWatermarkIsPerMode();
 testAlreadyDecidedSettles();

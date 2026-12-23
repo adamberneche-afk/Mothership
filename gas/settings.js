@@ -29,6 +29,9 @@ const SETTINGS_KEYS = [
   'GLOBAL_GITHUB_TOKEN',
   'DRY_RUN_MODE',
   'RATE_CAP_PER_REPO_PER_DAY',
+  // "true" stops the spoke poller without removing its triggers - see
+  // spoke_poller.js.
+  'SPOKE_POLL_PAUSED',
   'HUB_GITHUB_OWNER',
   'HUB_GITHUB_REPO',
   // ID of the Google Sheet holding ReviewQueue/LearningQueue - see
@@ -42,6 +45,9 @@ const SETTINGS_KEYS = [
   // GLOBAL_GITHUB_TOKEN above.
   'DEFAULT_TENANT_CALLER_KEY'
 ];
+
+// true/false settings, rendered as a dropdown, with what unset means.
+const SETTINGS_BOOLEAN_DEFAULTS = { DRY_RUN_MODE: 'true', SPOKE_POLL_PAUSED: 'false' };
 
 // Shown masked, never in full, and never pre-filled into an editable value -
 // the input starts blank with the masked value as a placeholder, so leaving
@@ -182,11 +188,11 @@ function renderNotFoundHtml_() {
 function renderFormHtml_(token, currentValues) {
   const fieldsHtml = SETTINGS_KEYS.map((key) => {
     const isSecret = SETTINGS_SECRET_KEYS.indexOf(key) !== -1;
-    if (key === 'DRY_RUN_MODE') {
+    if (SETTINGS_BOOLEAN_DEFAULTS[key]) {
       const current = currentValues[key];
       const options = ['', 'true', 'false']
         .map((opt) => {
-          const label = opt === '' ? '(leave unchanged - currently ' + htmlEscape_(current || 'unset, defaults to true') + ')' : opt;
+          const label = opt === '' ? '(leave unchanged - currently ' + htmlEscape_(current || 'unset, defaults to ' + SETTINGS_BOOLEAN_DEFAULTS[key]) + ')' : opt;
           return '<option value="' + opt + '">' + htmlEscape_(label) + '</option>';
         })
         .join('');
@@ -305,6 +311,7 @@ function installHubTriggers(token) {
   installReviewQueueTriggers_();
   installDeployVersionReportTrigger_();
   installSpokePollerTriggers_();
+  installFlowMonitorTrigger_();
   const after = ScriptApp.getProjectTriggers().map((t) => t.getHandlerFunction());
   return { installed: after.filter((h) => before.indexOf(h) === -1), present: after };
 }
