@@ -9,7 +9,7 @@ def setup_hub():
         # 1. THE UNIVERSAL CONTEXT
         {
             "path": "universal_lessons.md",
-            "content": "# Universal Engineering Standards\n\n- **Security**: Never commit API keys; use environment variables.\n- **Quality**: All code must be typed (TypeScript) or linted.\n- **Architecture**: Prefer flat logic over deep nesting.\n- **Documentation**: Every Spoke must maintain a NORTH_STAR.md."
+            "content": "# Universal Engineering Standards\n\n- **Security**: Never commit API keys; use environment variables.\n- **Quality**: All code must be typed (TypeScript) or linted.\n- **Architecture**: Prefer flat logic over deep nesting.\n- **Documentation**: Every spoke says what it is for and for whom, in a NORTH_STAR.md or its README."
         },
         {
             "path": "north_star_framework.md",

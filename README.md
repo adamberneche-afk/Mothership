@@ -30,7 +30,8 @@ Global engineering standards that apply to all projects:
 - Security best practices (no hardcoded keys, use environment variables)
 - Quality requirements (typed code, linting)
 - Architectural preferences (flat logic, clear documentation)
-- Documentation requirements (each spoke must maintain a NORTH_STAR.md)
+- Documentation requirements (each spoke says what it is for, in a NORTH_STAR.md or its README)
+- Seven portfolio standards, each from a failure in one of our own repos (guarded web app functions, failed reads as errors, no permanently red jobs, and so on)
 
 ### North Star Framework (`north_star_framework.md`)
 Global value proposition that defines the emotional UX outcomes:

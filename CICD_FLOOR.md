@@ -40,6 +40,15 @@ between work outstanding and a decision already made.
 
 ### Conventions that come with them
 
+The engineering rules behind these are the Portfolio Standards in
+`universal_lessons.md`. Three are held by CI rather than by review:
+
+- **Pinned actions, linted before merge.** `actionlint` also runs on every
+  pull request, not only in the weekly watchdog. Mothership and KOS do both;
+  Argoloth and TSO do neither yet.
+- **`npm run check` runs what CI runs.** Mothership and KOS have it.
+- **No job stays red.** A scheduled job that fails twice in a row is fixed,
+  removed, or given a written exception with an owner and an end date.
 - **Pinned-issue alerting.** Anything that reports findings on a schedule
   updates one issue in place and reopens it if a human closed it. Never a
   new issue per run.
@@ -126,10 +135,12 @@ Reusing that beats introducing a second mechanism alongside it.
 4. **Per-repo variation is runtime config, never generated-code templating.**
    See below. This is the load-bearing design choice.
 5. **Each spoke verifies its own floor.** Mothership's CI cannot see a
-   spoke's files, so each spoke carries a `floor-drift` check comparing its
-   floor artifacts against canonical — structurally the same
-   self-report-then-compare shape as `deploy-drift`, which already works in
-   three repos.
+   spoke's files, so each spoke is to carry a `floor-drift` check comparing
+   its floor artifacts against canonical — structurally the same
+   self-report-then-compare shape as `deploy-drift`. **Not built yet**
+   (`SESSION_HANDOFF.md` item 17). Until it is, copies drift unnoticed: on
+   2026-12-24 Argoloth's and TSO's doc-link-check and doc-placeholder-check
+   were behind the pinned ones here.
 
 ### Constraints a distributed artifact must satisfy
 
