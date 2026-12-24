@@ -1,6 +1,6 @@
 # Session Handoff — 2026-09-06
 
-*Last updated 2026-12-24 (portfolio standards; TSO's database is gone). The hub deploy is still "Start here" step 1. The dated update notes below are cumulative — read them in order; the original 09-06 body is kept as the record of what prompted all of it, not as current status.*
+*Last updated 2026-12-24 (portfolio standards; TSO's database is gone). "Start here" step 1 changed: the hub is moving to a new account, so read that step before deploying. The dated update notes below are cumulative — read them in order; the original 09-06 body is kept as the record of what prompted all of it, not as current status.*
 
 Written for whoever (human or a fresh Claude Code session) picks this up next. Read the "Start here" section first — everything else is context for *why*, not things to do before that.
 
@@ -64,13 +64,19 @@ Written for whoever (human or a fresh Claude Code session) picks this up next. R
 > - **Argoloth and TSO each have one open security finding (item 38).** The owner has the details; they stay out of this public file until fixed.
 > - **The self-review loop was worse than first counted:** 745 of 852 reviews across the four repos since 2026-11-02 were of the hub's own log commits. Still running at 00:29 UTC on 12-24, so #104 was not live then.
 
+> **Update (2026-12-24, later):** **The owner wants the hub outside the managed school account.** The plan is [`NOTEBOOK_PILOT_DESIGN.md`](./NOTEBOOK_PILOT_DESIGN.md) (item 41): move the hub, let it call Gemini itself instead of through the Flow, and have it publish a NotebookLM notebook for Mothership that follows each merge. Design only; nothing is built or moved.
+> - **It changes "Start here" step 1.** Deploying the old hub once more buys little if it is being retired. Revoking its GitHub token doesn't wait for the move.
+> - The hub's report at 05:59 UTC still gave marker `66a06fa`, so none of #95, #98, #101 or #104 was live then.
+
 ---
 
 ## Start here: manual steps only the repo owner can do
 
 Nothing below is a technical blocker — all of it is code that is merged and waiting on a credential or a console click.
 
-**1. Deploy the hub (2026-12-23).** One run covers #95, #98, #101 and the review-loop fix (item 36), and #85 if it isn't live yet. None of it has been tested on the live hub.
+**1. Move the hub, or deploy it where it is.** The owner chose to move it (2026-12-24): follow "Owner steps, in order" in [`NOTEBOOK_PILOT_DESIGN.md`](./NOTEBOOK_PILOT_DESIGN.md), and **revoke the old hub's GitHub token now**. That stops the old hub, so reviews pause until the new one runs. The steps below are for deploying to the old account, if the move is dropped or delayed.
+
+**The old-account deploy (2026-12-23).** One run covers #95, #98, #101 and the review-loop fix (item 36), and #85 if it isn't live yet. None of it has been tested on the live hub.
    1. **First, check that `DEFAULT_TENANT_CALLER_KEY` is set** in the hub's Script Properties. Since #85 a missing key makes every poll a 401 `retry`, so nothing is queued. The Flow monitor would not notice: an empty queue looks healthy to it.
    2. Run `node run.js --hub latest` from KOS.
    3. Straight after, run `checkFlowsAnswering` in the Apps Script editor and accept the permission prompt (reading the owner's address, sending mail). The hub's triggers and web app may fail until this is done.
@@ -250,6 +256,7 @@ The whole arc in one place — three banners and an open-items footnote above te
 | 38 | One security finding each in Argoloth and TSO | Argoloth, TSO | Open, on hold with item 28 until the owner lifts it. Fix Argoloth's first. Standards 1 and 2 describe the class. |
 | 39 | Bring the spokes up to the Portfolio Standards | all | Open. Checked 2026-12-24. **Red jobs (3):** `health-report`, `collect-issue-feedback`, `self-reflect` and `recursive-learning` here (the last two because `APPS_SCRIPT_URL` was never set), plus `watchdog`, which reports them; `call-hub` and its watchdog in Argoloth; `db-backup`, `db-health`, `deploy-drift`, `header-drift`, `weekly-insights` and its watchdog in TSO. **Version report (5):** Argoloth has none; TSO's has never passed. **Pins and lint (6), one command (7):** neither in Argoloth or TSO. **Failed reads (2):** item 32 here; not checked in KOS or Argoloth. |
 | 40 | The standards don't reach sessions working in the spokes | all | Open. Only the hub's reviewer reads `universal_lessons.md`. Each repo's `CLAUDE.md` should point to it; Mothership and TSO have no `CLAUDE.md`. |
+| 41 | Move the hub out of the managed school account, then pilot a self-updating notebook for Mothership | Mothership | Open, design proposed 2026-12-24: [`NOTEBOOK_PILOT_DESIGN.md`](./NOTEBOOK_PILOT_DESIGN.md). Three owner decisions at its end. If the move goes ahead it replaces item 31, and the Flow in item 30 is retired. KOS's `run.js` needs a small change to deploy with a second sign-in. |
 
 **Correction, same day:** the first write-up of this in [The Pivot Ledger](https://claude.ai/code/artifact/324d94db-64b1-4e3d-904f-16de245a2f79) led with a documentation-mechanics framing — four fixing commits each cited the exact tracked item they closed, and none of those citations turned into a tracker edit. True, but the repo owner correctly called out that it missed the actual cause: **nobody ran a Mothership-side check on KOS at all for the 19 days between this handoff's 2026-09-21 update and today**, full stop, during which KOS took on ~98 more PRs. On-demand-only auditing (no schedule, by design — see "watch the watchers" in that ledger) means the account's audit function only runs when someone remembers to ask; three weeks of nobody asking is why four already-real fixes sat untracked, not a citation-propagation bug. **The real open item this surfaced**: that ~98-PR window has had no fresh-findings pass the way the prior ~100-commit gap got KOS Audit Docket II. Today's work closed the books on four previously-known items — it did not audit the window that produced them. That's unstarted, not done.
 
