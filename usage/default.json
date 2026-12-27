@@ -9065,5 +9065,13 @@
     "mode": "refactor",
     "owner": "adamberneche-afk",
     "repo": "kos"
+  },
+  {
+    "tenantId": "default",
+    "timestamp": "2026-12-27T00:28:43.108Z",
+    "eventType": "review_run",
+    "mode": "refactor",
+    "owner": "adamberneche-afk",
+    "repo": "argoloth"
   }
 ]
