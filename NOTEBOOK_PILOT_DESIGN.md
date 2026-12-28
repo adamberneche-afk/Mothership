@@ -27,7 +27,7 @@ Four things to do differently:
 | Builder code runs from the repo's checkout | Fine on the owner's machine; not in a hub that reads several repos | Each repo supplies data only. The hub never runs a spoke's code |
 | Stale prose is copied faithfully | Its guide still says it was written on 2026-10-23 | See "Keeping the words true" |
 
-**Not proved anywhere yet:** that a notebook answers from a rewritten Doc without a manual sync. Search results say Google made Drive syncing automatic in May 2026; Google's own page could not be opened to confirm it. The first check below settles it, before any code.
+**Not proved anywhere yet:** that a notebook answers from a rewritten Doc without a manual sync. Search results say Google made Drive syncing automatic in May 2026; Google's own page could not be opened to confirm it. A second search on 2026-12-28 found the announcement itself (Google Workspace Updates, 2026-05-26: Docs, Sheets and Slides), but its page still could not be opened from a cloud session. The first check below settles it, before any code.
 
 ## Part 1: Move the hub
 
@@ -156,7 +156,7 @@ The hub never shares a Doc or a notebook. Sharing stays the owner's choice, by h
 
 ## The other repos
 
-- **Argoloth:** a good size, but it holds the game master's secrets. Its notebook is never shared, and its review key is on a paid plan first. On hold by the owner's instruction.
+- **Argoloth:** has its own publisher as of 2026-12-28, at the owner's request (merged in Argoloth #17, not yet deployed). Its story lives in its own Sheets, not in GitHub, so its own Apps Script project publishes them. **The hub must not publish an Argoloth notebook too.** The notebook holds the game master's secrets and is never shared. Reviews of Argoloth still wait for a paid key.
 - **TSO:** leave out its weekly issue exports (80 MB). Waits on whether TSO continues. On hold by the owner's instruction.
 - **KOS:** keeps its own publisher, in its own account. Two publishers for one notebook would fight.
 

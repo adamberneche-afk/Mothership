@@ -222,7 +222,9 @@ export function envVarNameFor(secretName) {
 export function renderEnvBlock(secretNames) {
   const lines = [BLOCK_BEGIN];
   if (secretNames.length === 0) {
+    // A real entry, because an `env:` holding only comments is not a valid mapping.
     lines.push('          # No workflow in this repo references a secret.');
+    lines.push("          NO_SECRETS_REFERENCED: 'true'");
   }
   for (const name of secretNames) {
     lines.push(`          ${envVarNameFor(name)}: \${{ secrets.${name} != '' }}`);

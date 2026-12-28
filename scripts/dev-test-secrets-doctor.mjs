@@ -183,7 +183,10 @@ function testRenderEnvBlock() {
   );
   check('no dynamic index appears anywhere', !/secrets\[/.test(block));
   check('the comparison is inside the expression, so only a boolean lands in env', !/\$\{\{\s*secrets\.[A-Z_]+\s*\}\}/.test(block));
-  check('an empty list still produces a valid block', renderEnvBlock([]).includes('No workflow in this repo references a secret'));
+  const none = renderEnvBlock([]);
+  check('an empty list says so', none.includes('No workflow in this repo references a secret'));
+  check('and still gives `env:` an entry, or the workflow file is invalid', /^ {10}[A-Z_]+: '\w+'$/m.test(none));
+  check('which is not mistaken for a secret', parseWiredSecrets(none).length === 0 && diffWiring([], parseWiredSecrets(none)).inSync);
 }
 
 function testParseWiredSecrets() {
