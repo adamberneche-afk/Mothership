@@ -339,7 +339,7 @@ was already byte-identical on all seven floor files.
 | 2 Dependabot | ✅ | ✅ | ✅ | ✅ | ✅ |
 | 3 watchdog | ✅ | ✅ | ✅ | ✅ | ❌ |
 | 4 tests in CI | ✅ | ✅ | ✅ | ✅ | ❌ |
-| 5 docs-check | ✅ | ✅ | ✅ | ❌ | ❌ |
+| 5 docs-check | ✅ | ✅ | ✅ | on a branch, 2026-12-28 | ❌ |
 | 6 doc-currency | ✅ | pre-existing own | ✅ | pre-existing own | ❌ |
 | 7 doc-link-check | ✅ | ✅ (KOS #341) | ✅ | ✅ (TSO #2064) | non-canonical |
 | 8 doc-placeholder-check | ✅ | ✅ (KOS #341) | ✅ | ✅ (TSO #2064) | non-canonical |
