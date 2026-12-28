@@ -51,18 +51,15 @@ def setup_hub():
             "content": """// Canonical tenant-registry + credential-resolution helpers, extracted from
 // what used to be 6 byte-identical Node-side copies of the same functions:
 // api/autonomous_agent.js, api/recursive_learning.js, scripts/doctor.js,
-// scripts/health-report.js, scripts/prune-logs.js,
-// scripts/collect-issue-feedback.js (plus matching embedded string-literal
-// copies inside setup_hub.py, kept re-synced - see that file's generated
-// file list).
+// and three scripts since moved to gas/weekly_jobs.js (plus matching embedded string-literal copies inside setup_hub.py, kept
+// re-synced - see that file's generated file list).
 //
 // resolveSecretRef is async as of the ghapp: scheme below (minting an
 // installation token is a real network call, via lib/github_app.js) -
 // every call site now needs `await`. Confirmed call sites at the time of
 // this change: api/autonomous_agent.js (callerKeyRef + githubCredentialRef
 // resolution), api/recursive_learning.js's runForTenant and
-// runForSharedPool, and scripts/doctor.js/health-report.js/prune-logs.js/
-// collect-issue-feedback.js's resolveOctokitForSpoke-style helpers.
+// runForSharedPool, and scripts/doctor.js's resolveOctokitForSpoke.
 //
 // gas/constants.js stays the separate, synchronous GAS-side home for this
 // same logic (Apps Script has no `import`, so it can't use this module
@@ -400,8 +397,8 @@ export function verifyOnboardingToken(token, { now = Date.now(), ttlMs = DEFAULT
             "path": "lib/registry_writer.js",
             "content": """// Shared read-modify-write-with-retry helper for appending to a hub-root
 // JSON array file (tenants.json, spokes.json) via the GitHub Contents API.
-// Generalizes the retry-on-conflict pattern scripts/prune-logs.js already
-// uses for ai_decision_log.json - factored out here because
+// Generalizes the retry-on-conflict pattern the decision-log writers already
+// use for ai_decision_log.json - factored out here because
 // api/stripe_webhook.js's tenant-provisioning write needs the exact same
 // shape, and a third real caller is a good point to share it rather than
 // hand-copy it again.
@@ -597,7 +594,7 @@ const HUB_ISSUE_LABEL = 'cto-hub-auto';
 
 const DECISION_LOG_PATH = 'ai_decision_log.json';
 // Overflow guard so the log can't grow unbounded before a real retention
-// policy exists (that's scripts/prune-logs.js's job, not this handler's).
+// policy exists (that's gas/weekly_jobs.js's job, not this handler's).
 const DECISION_LOG_MAX_ENTRIES = 500;
 // How many of the most recent decisions get fed back into the prompt as
 // context, so the model doesn't re-report something already logged.
@@ -633,14 +630,17 @@ const MODE_INSTRUCTIONS = {
 // no database in this stack, so "how many have we filed today" has to be
 // computed from GitHub itself every time, not tracked in memory (a Vercel
 // function's memory doesn't survive between invocations anyway).
-// The hub commits its own logs (appendDecisionLogEntry, recordUsageEvent)
+// The hub commits its own logs (appendDecisionLogEntry, recordUsageEvent,
+// the weekly jobs in gas/weekly_jobs.js)
 // with the owner's token, so they carry no bot author. Reviewing one writes
 // another, and it hides the real commit beneath it. These are exactly the
-// two messages those functions write; anything else, such as the same words
+// messages those functions write; anything else, such as the same words
 // with a "(#12)" or a body, is a real commit.
 const HUB_LOG_COMMIT_PATTERNS = [
   /^chore: log [a-z]+ decision \\([a-z_]+\\)$/,
-  /^chore: record [a-z_]+ usage for tenant [\\w-]+$/
+  /^chore: record [a-z_]+ usage for tenant [\\w-]+$/,
+  /^chore: record maintainer feedback on filed issues$/,
+  /^chore: (archive old decision-log entries|prune archived entries from decision log)$/
 ];
 // Every review adds a commit to the hub's repo, so a quiet month can bury
 // its last real commit under hundreds of them.
@@ -742,8 +742,8 @@ function makeLogEntry({ mode, commitSha, outcome, issueUrl = null, summary = nul
 // tenant-scoped one used for spoke operations - see processRequest's
 // factory-vs-hubOctokit split below.
 //
-// Same read-modify-write-with-retry shape as appendDecisionLogEntry/
-// scripts/prune-logs.js - reused, not reinvented.
+// Same read-modify-write-with-retry shape as appendDecisionLogEntry -
+// reused, not reinvented.
 function usageLogPath(tenantId) {
   return `usage/${tenantId}.json`;
 }
@@ -1601,7 +1601,7 @@ async function runForTenant({ tenantId, tenantSpokes, tenant, octokitFactory, hu
     const lessons = await safeGetTextContent(octokit, spoke.owner, spoke.repo, 'lessons.md');
     const decisionLogText = await safeGetTextContent(octokit, spoke.owner, spoke.repo, 'ai_decision_log.json');
     const recentDecisions = safeParseJsonArray(decisionLogText).slice(-RECENT_DECISIONS_PER_SPOKE);
-    // scripts/collect-issue-feedback.js attaches a `feedback` field (from
+    // gas/weekly_jobs.js attaches a `feedback` field (from
     // issue reactions - a real "this was wrong" signal from the spoke's own
     // maintainer) to matching entries. Summarized here rather than dumped
     // raw, same reasoning as RECENT_DECISIONS_PER_SPOKE's own cap - enough
@@ -2681,568 +2681,6 @@ export default async function handler(req, res) {
 
         # 3. MEMORY MANAGEMENT
         {
-            "path": "scripts/prune-logs.js",
-            "content": """// Real implementation of the "Maintenance Scripts" capability README always
-// claimed. The previous version of this file was a no-op stub
-// ("Pruner initialized. Ready for Sunday maintenance.") that nothing ever
-// invoked and that didn't touch a single decision log.
-//
-// Runs as a plain GitHub Actions script (no AI, no Vercel call) - it only
-// needs a GitHub token with cross-repo write access, mirrored here as the
-// GLOBAL_GITHUB_TOKEN Actions secret on this repo (the Vercel env var of
-// the same name doesn't reach an Actions runner).
-//
-// Usage: node scripts/prune-logs.js
-//   Env: RETENTION_DAYS (default 90), DRY_RUN=true to report without writing
-
-import { Octokit } from '@octokit/rest';
-import { loadSpokesRegistry, loadTenantsRegistry, resolveTenantIdForSpoke, findTenant, resolveSecretRef } from '../lib/secrets.js';
-
-const DECISION_LOG_PATH = 'ai_decision_log.json';
-const ARCHIVE_LOG_PATH = 'ai_decision_log_archive.json';
-const DEFAULT_RETENTION_DAYS = 90;
-
-// loadSpokesRegistry/loadTenantsRegistry/resolveTenantIdForSpoke/findTenant/
-// resolveSecretRef now live in ../lib/secrets.js (imported above) - deduped
-// out of what used to be 6 byte-identical Node-side copies of the same
-// functions, see that file's header comment.
-
-async function readJsonArrayFile(octokit, owner, repo, path) {
-  try {
-    const { data } = await octokit.repos.getContent({ owner, repo, path });
-    const parsed = JSON.parse(Buffer.from(data.content, 'base64').toString('utf8'));
-    return { entries: Array.isArray(parsed) ? parsed : [], sha: data.sha };
-  } catch (e) {
-    return { entries: [], sha: null };
-  }
-}
-
-async function writeJsonArrayFile(octokit, owner, repo, path, entries, sha, message) {
-  const content = Buffer.from(JSON.stringify(entries, null, 2)).toString('base64');
-  const params = { owner, repo, path, message, content };
-  if (sha) params.sha = sha;
-  await octokit.repos.createOrUpdateFileContents(params);
-}
-
-// Entries without a parseable timestamp are treated as "recent" (kept) -
-// safer to keep something we can't date than to silently archive it.
-function partitionByAge(entries, retentionDays, now) {
-  const cutoffMs = now - retentionDays * 24 * 60 * 60 * 1000;
-  const recent = [];
-  const old = [];
-  for (const entry of entries) {
-    const t = entry && entry.timestamp ? new Date(entry.timestamp).getTime() : NaN;
-    if (!Number.isNaN(t) && t < cutoffMs) old.push(entry);
-    else recent.push(entry);
-  }
-  return { recent, old };
-}
-
-// A stable identity for a decision-log entry, used to dedupe against what's
-// already archived. timestamp+commitSha+mode is unique per real decision;
-// this is not a general-purpose object hash, just enough to recognize "this
-// exact entry already made it into the archive."
-function archiveKeyFor(entry) {
-  return `${entry && entry.timestamp}|${entry && entry.commitSha}|${entry && entry.mode}`;
-}
-
-// Prunes one spoke's decision log. Archive-then-truncate: the archive write
-// happens first, so a failure between the two writes leaves an entry
-// duplicated in both files (safe, idempotent on the next run) rather than
-// lost.
-//
-// Retries the whole read-partition-write cycle a few times on failure - most
-// likely a stale-sha conflict from a heartbeat run (autonomous_agent.js)
-// appending a new decision entry in the same window this pruner is reading
-// and writing. Re-reading from scratch each attempt picks up that new entry
-// instead of clobbering it.
-//
-// The archive write itself is deduped against what's already there before
-// writing (and skipped entirely if there's nothing new). Without this, a
-// retry triggered by the *live-log* write failing - after the *archive*
-// write on that same attempt already succeeded - would re-append the same
-// "old" entries to the archive a second time on the next attempt, since
-// re-reading from scratch recomputes the same `old` set from an
-// as-yet-untruncated live log. That's a real duplicate within one
-// invocation's retry loop, not just the safe, eventually-consistent
-// duplication the archive-then-truncate ordering is meant to allow for
-// across separate runs.
-export async function pruneSpoke(octokit, spoke, { retentionDays = DEFAULT_RETENTION_DAYS, dryRun = false, now = Date.now(), maxAttempts = 3 } = {}) {
-  let lastError;
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    const { entries: liveEntries, sha: liveSha } = await readJsonArrayFile(octokit, spoke.owner, spoke.repo, DECISION_LOG_PATH);
-    const { recent, old } = partitionByAge(liveEntries, retentionDays, now);
-
-    if (old.length === 0) {
-      return { owner: spoke.owner, repo: spoke.repo, moved: 0, skipped: true };
-    }
-
-    if (dryRun) {
-      return { owner: spoke.owner, repo: spoke.repo, moved: old.length, dryRun: true };
-    }
-
-    try {
-      const { entries: archiveEntries, sha: archiveSha } = await readJsonArrayFile(octokit, spoke.owner, spoke.repo, ARCHIVE_LOG_PATH);
-      const archivedKeys = new Set(archiveEntries.map(archiveKeyFor));
-      const newToArchive = old.filter((entry) => !archivedKeys.has(archiveKeyFor(entry)));
-      if (newToArchive.length > 0) {
-        const updatedArchive = [...archiveEntries, ...newToArchive];
-        await writeJsonArrayFile(octokit, spoke.owner, spoke.repo, ARCHIVE_LOG_PATH, updatedArchive, archiveSha, 'chore: archive old decision-log entries');
-      }
-      await writeJsonArrayFile(octokit, spoke.owner, spoke.repo, DECISION_LOG_PATH, recent, liveSha, 'chore: prune archived entries from decision log');
-      return { owner: spoke.owner, repo: spoke.repo, moved: old.length, dryRun: false };
-    } catch (e) {
-      lastError = e;
-      // Loop and retry with a fresh read on the next iteration.
-    }
-  }
-  throw lastError;
-}
-
-// Multi-tenancy: each spoke's decision log is pruned using ITS tenant's own
-// resolved credential when `octokitFactory` is supplied in `options`
-// (decision #1 in lessons.md's multi-tenancy entry) - falls back to the
-// single `octokit` passed in when octokitFactory isn't given, so existing
-// single-tenant callers/tests keep working unchanged.
-export async function pruneAllSpokes(octokit, options = {}) {
-  const { octokitFactory, spokesOverride, tenantsOverride, ...pruneOptions } = options;
-  const spokes = spokesOverride || loadSpokesRegistry();
-  const tenants = tenantsOverride || loadTenantsRegistry();
-  const results = [];
-  for (const spoke of spokes) {
-    try {
-      let spokeOctokit = octokit;
-      if (octokitFactory) {
-        const tenantId = resolveTenantIdForSpoke(spoke.owner, spoke.repo, spokes);
-        const tenant = findTenant(tenantId, tenants);
-        // Read-only-adjacent maintenance script - best-effort-with-some-token
-        // is the right behavior here (matches doctor.js/health-report.js/
-        // collect-issue-feedback.js's identical, deliberate fallback),
-        // unlike the hard-skip rule in api/autonomous_agent.js/
-        // api/recursive_learning.js.
-        const resolved = tenant ? await resolveSecretRef(tenant.githubCredentialRef) : null;
-        const token = resolved || process.env.GLOBAL_GITHUB_TOKEN;
-        spokeOctokit = octokitFactory(token);
-      }
-      results.push(await pruneSpoke(spokeOctokit, spoke, pruneOptions));
-    } catch (e) {
-      results.push({ owner: spoke.owner, repo: spoke.repo, error: e.message });
-    }
-  }
-  return results;
-}
-
-// CLI entry point - only runs when this file is executed directly, not
-// when the test harness imports pruneSpoke/pruneAllSpokes.
-if (import.meta.url === `file://${process.argv[1]}`) {
-  const retentionDays = Number(process.env.RETENTION_DAYS || DEFAULT_RETENTION_DAYS);
-  const dryRun = process.env.DRY_RUN === 'true';
-  const octokit = new Octokit({ auth: process.env.GLOBAL_GITHUB_TOKEN });
-  const octokitFactory = (token) => new Octokit({ auth: token });
-
-  pruneAllSpokes(octokit, { retentionDays, dryRun, octokitFactory })
-    .then((results) => {
-      console.log(JSON.stringify(results, null, 2));
-      if (results.some((r) => r.error)) process.exitCode = 1;
-    })
-    .catch((err) => {
-      console.error(err);
-      process.exitCode = 1;
-    });
-}"""
-        },
-        {
-            "path": "scripts/health-report.js",
-            "content": """// Real, Mothership-native health reporting - replaces the health-report.yml
-// PR #1 deleted, which was a non-functional copy-paste from tso (referenced
-// scripts/health-analyzer.js and Prisma, neither of which exist in this
-// repo, and posted comments literally saying "Auto-generated by TSO Health
-// System"). This one reports on the hub/swarm's own health, not a spoke's.
-//
-// Runs as a plain GitHub Actions script (no AI, no Vercel call) - like
-// prune-logs.js, it only needs a GitHub token, mirrored as the
-// GLOBAL_GITHUB_TOKEN Actions secret on this repo.
-//
-// Multi-tenancy: each spoke's own data (issues filed, decision log) is read
-// using ITS tenant's own resolved credential when octokitFactory is
-// supplied (decision #1 in lessons.md's multi-tenancy entry) - falls back
-// to the single `octokit` passed to buildFullReport when octokitFactory
-// isn't given, so existing single-tenant callers/tests keep working
-// unchanged. The report itself (and the pinned issue it publishes to) stay
-// hub-wide/operator-facing - this is about using the right credential to
-// read each spoke, not about splitting the report per tenant.
-//
-// Usage: node scripts/health-report.js
-
-import { Octokit } from '@octokit/rest';
-import { loadSpokesRegistry, loadTenantsRegistry, resolveTenantIdForSpoke, findTenant, resolveSecretRef } from '../lib/secrets.js';
-
-const DECISION_LOG_PATH = 'ai_decision_log.json';
-const HUB_ISSUE_LABEL = 'cto-hub-auto';
-const REPORT_ISSUE_LABEL = 'mothership-health-report';
-const REPORT_ISSUE_TITLE = 'Mothership Health Report';
-const REPORT_WINDOW_DAYS = 7;
-
-const HUB_OWNER = process.env.HUB_GITHUB_OWNER || 'adamberneche-afk';
-const HUB_REPO = process.env.HUB_GITHUB_REPO || 'Mothership';
-
-// loadSpokesRegistry/loadTenantsRegistry/resolveTenantIdForSpoke/findTenant/
-// resolveSecretRef now live in ../lib/secrets.js (imported above) - deduped
-// out of what used to be 6 byte-identical Node-side copies of the same
-// functions, see that file's header comment.
-
-async function safeGetTextContent(octokit, owner, repo, path) {
-  try {
-    const { data } = await octokit.repos.getContent({ owner, repo, path });
-    return Buffer.from(data.content, 'base64').toString('utf8');
-  } catch (e) {
-    return null;
-  }
-}
-
-function safeParseJsonArray(text) {
-  if (!text) return [];
-  try {
-    const parsed = JSON.parse(text);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch (e) {
-    return [];
-  }
-}
-
-function groupBy(arr, keyFn) {
-  const out = {};
-  for (const item of arr) {
-    const k = keyFn(item);
-    (out[k] = out[k] || []).push(item);
-  }
-  return out;
-}
-
-async function countIssuesCreatedSince(octokit, owner, repo, windowStart) {
-  const { data } = await octokit.issues.listForRepo({
-    owner, repo, state: 'all', labels: HUB_ISSUE_LABEL, sort: 'created', direction: 'desc', per_page: 100
-  });
-  let count = 0;
-  for (const issue of data) {
-    if (new Date(issue.created_at) < windowStart) break;
-    count++;
-  }
-  return count;
-}
-
-// Builds the report for a single spoke. Exported separately from
-// buildFullReport so tests can drive it directly without needing a real
-// spokes.json on disk.
-export async function buildReportForSpoke(octokit, spoke, { windowStart }) {
-  const issuesFiled = await countIssuesCreatedSince(octokit, spoke.owner, spoke.repo, windowStart);
-  const logText = await safeGetTextContent(octokit, spoke.owner, spoke.repo, DECISION_LOG_PATH);
-  const allEntries = safeParseJsonArray(logText);
-  const recentEntries = allEntries.filter((e) => e && e.timestamp && new Date(e.timestamp) >= windowStart);
-
-  const byOutcomeGroups = groupBy(recentEntries, (e) => e.outcome || 'unknown');
-  const byOutcome = Object.fromEntries(Object.entries(byOutcomeGroups).map(([k, v]) => [k, v.length]));
-  const total = recentEntries.length;
-  const createdCount = byOutcome.created || 0;
-  const dryRunFindingCount = byOutcome.dry_run_would_create || 0;
-  const skipRate = total > 0 ? 1 - createdCount / total : null;
-
-  // Live/dry-run status is INFERRED from observed decision-log outcomes,
-  // not read from Vercel config - a GitHub Actions runner has no way to
-  // read the hub's Vercel env vars directly.
-  let capabilityStatus;
-  if (total === 0) {
-    capabilityStatus = 'no decisions logged this window (heartbeat may not have run, or spoke was recently added)';
-  } else if (createdCount > 0) {
-    capabilityStatus = 'live (created at least one issue this window)';
-  } else if (dryRunFindingCount > 0) {
-    capabilityStatus = 'dry-run (reported findings, filed nothing)';
-  } else {
-    capabilityStatus = 'active, no real findings this window';
-  }
-
-  return { owner: spoke.owner, repo: spoke.repo, issuesFiled, entriesInWindow: total, byOutcome, skipRate, capabilityStatus };
-}
-
-export async function buildFullReport(octokit, { now = Date.now(), windowDays = REPORT_WINDOW_DAYS, octokitFactory, spokesOverride, tenantsOverride } = {}) {
-  const spokes = spokesOverride || loadSpokesRegistry();
-  const tenants = tenantsOverride || loadTenantsRegistry();
-  const windowStart = new Date(now - windowDays * 24 * 60 * 60 * 1000);
-  const generatedAt = new Date(now).toISOString();
-
-  // Read-only diagnostic tool - best-effort-with-some-token is the right
-  // behavior here (matches doctor.js/prune-logs.js/collect-issue-feedback.js's
-  // identical, deliberate fallback), unlike the hard-skip rule in
-  // api/autonomous_agent.js/api/recursive_learning.js.
-  const resolveOctokitForSpoke = async (spoke) => {
-    if (!octokitFactory) return octokit;
-    const tenantId = resolveTenantIdForSpoke(spoke.owner, spoke.repo, spokes);
-    const tenant = findTenant(tenantId, tenants);
-    const resolved = tenant ? await resolveSecretRef(tenant.githubCredentialRef) : null;
-    const token = resolved || process.env.GLOBAL_GITHUB_TOKEN;
-    return octokitFactory(token);
-  };
-
-  const spokeReports = [];
-  for (const spoke of spokes) {
-    try {
-      spokeReports.push(await buildReportForSpoke(await resolveOctokitForSpoke(spoke), spoke, { windowStart }));
-    } catch (e) {
-      spokeReports.push({ owner: spoke.owner, repo: spoke.repo, error: e.message });
-    }
-  }
-
-  return { generatedAt, windowDays, spokes: spokeReports };
-}
-
-export function renderReportMarkdown(report) {
-  const lines = [];
-  lines.push('# Mothership Health Report');
-  lines.push('');
-  lines.push(`Generated: ${report.generatedAt} · Window: last ${report.windowDays} days`);
-  lines.push('');
-
-  if (report.spokes.length === 0) {
-    lines.push('_No spokes registered in `spokes.json` yet - nothing to report on._');
-    return lines.join('\\n');
-  }
-
-  lines.push('| Spoke | Issues Filed | Decisions Logged | Skip Rate | Status |');
-  lines.push('|---|---|---|---|---|');
-  for (const s of report.spokes) {
-    if (s.error) {
-      lines.push(`| ${s.owner}/${s.repo} | - | - | - | error: ${s.error} |`);
-      continue;
-    }
-    const skipRatePct = s.skipRate === null ? 'n/a' : `${Math.round(s.skipRate * 100)}%`;
-    lines.push(`| ${s.owner}/${s.repo} | ${s.issuesFiled} | ${s.entriesInWindow} | ${skipRatePct} | ${s.capabilityStatus} |`);
-  }
-
-  lines.push('');
-  lines.push('<details><summary>Outcome breakdown per spoke</summary>');
-  lines.push('');
-  for (const s of report.spokes) {
-    if (s.error) continue;
-    lines.push(`- **${s.owner}/${s.repo}**: ${JSON.stringify(s.byOutcome)}`);
-  }
-  lines.push('');
-  lines.push('</details>');
-
-  return lines.join('\\n');
-}
-
-async function findExistingReportIssue(octokit) {
-  const { data } = await octokit.issues.listForRepo({
-    owner: HUB_OWNER, repo: HUB_REPO, state: 'all', labels: REPORT_ISSUE_LABEL, per_page: 10
-  });
-  return data.find((issue) => issue.title === REPORT_ISSUE_TITLE) || null;
-}
-
-// Updates the same pinned issue in place on every run instead of creating a
-// new one each time - a deliberate callback to the original issue-spam
-// disaster this whole system exists to avoid repeating. Always uses the
-// hub's own credential (never a tenant-scoped one) - this issue lives on
-// the hub repo itself.
-export async function publishReport(octokit, body) {
-  const existing = await findExistingReportIssue(octokit);
-  if (existing) {
-    const updateParams = { owner: HUB_OWNER, repo: HUB_REPO, issue_number: existing.number, body };
-    // If a human closed the report issue (e.g. tidying notifications), the
-    // update itself doesn't reopen it by default - reopen explicitly, or
-    // every future run would keep silently rewriting a closed issue's body
-    // instead of surfacing anywhere a maintainer would actually look.
-    const wasClosed = existing.state === 'closed';
-    if (wasClosed) updateParams.state = 'open';
-    await octokit.issues.update(updateParams);
-    return { action: wasClosed ? 'reopened' : 'updated', issueUrl: existing.html_url };
-  }
-  const created = await octokit.issues.create({
-    owner: HUB_OWNER, repo: HUB_REPO, title: REPORT_ISSUE_TITLE, body, labels: [REPORT_ISSUE_LABEL]
-  });
-  return { action: 'created', issueUrl: created.data.html_url };
-}
-
-if (import.meta.url === `file://${process.argv[1]}`) {
-  const octokit = new Octokit({ auth: process.env.GLOBAL_GITHUB_TOKEN });
-  const octokitFactory = (token) => new Octokit({ auth: token });
-
-  buildFullReport(octokit, { octokitFactory })
-    .then(async (report) => {
-      const body = renderReportMarkdown(report);
-      console.log(body);
-      const result = await publishReport(octokit, body);
-      console.log(JSON.stringify(result));
-    })
-    .catch((err) => {
-      console.error(err);
-      process.exitCode = 1;
-    });
-}"""
-        },
-
-        {
-            "path": "scripts/collect-issue-feedback.js",
-            "content": """// Closes a real gap: today the only way a spoke maintainer can tell the
-// system "this finding was wrong" is closing the issue - nothing reads
-// that. GitHub's issue objects already carry a `reactions` summary
-// (`{"+1", "-1", laugh, ...}`) on every issue `issues.listForRepo` returns -
-// no extra API call needed - so a thumbs-down on a hub-filed issue is a
-// free, already-available signal that's simply never been read. This
-// script reads it and attaches it to the matching `ai_decision_log.json`
-// entry, so `api/recursive_learning.js`/`gas/recursive_learning.js` can
-// factor a spoke's negative feedback into what they propose.
-//
-// Runs as a plain GitHub Actions script (no AI, no Vercel call) - like
-// prune-logs.js/health-report.js, it only needs a GitHub token, mirrored as
-// the GLOBAL_GITHUB_TOKEN Actions secret on this repo.
-//
-// Multi-tenancy: each spoke's issues/decision log are read using ITS
-// tenant's own resolved credential when octokitFactory is supplied
-// (decision #1 in lessons.md's multi-tenancy entry) - falls back to the
-// single `octokit` passed to collectFeedbackForAllSpokes when
-// octokitFactory isn't given, so existing single-tenant callers/tests keep
-// working unchanged.
-//
-// Usage: node scripts/collect-issue-feedback.js
-
-import { Octokit } from '@octokit/rest';
-import { loadSpokesRegistry, loadTenantsRegistry, resolveTenantIdForSpoke, findTenant, resolveSecretRef } from '../lib/secrets.js';
-
-const DECISION_LOG_PATH = 'ai_decision_log.json';
-const HUB_ISSUE_LABEL = 'cto-hub-auto';
-
-// loadSpokesRegistry/loadTenantsRegistry/resolveTenantIdForSpoke/findTenant/
-// resolveSecretRef now live in ../lib/secrets.js (imported above) - deduped
-// out of what used to be 6 byte-identical Node-side copies of the same
-// functions, see that file's header comment.
-
-async function readJsonArrayFile(octokit, owner, repo, path) {
-  try {
-    const { data } = await octokit.repos.getContent({ owner, repo, path });
-    const parsed = JSON.parse(Buffer.from(data.content, 'base64').toString('utf8'));
-    return { entries: Array.isArray(parsed) ? parsed : [], sha: data.sha };
-  } catch (e) {
-    return { entries: [], sha: null };
-  }
-}
-
-async function writeJsonArrayFile(octokit, owner, repo, path, entries, sha, message) {
-  const content = Buffer.from(JSON.stringify(entries, null, 2)).toString('base64');
-  const params = { owner, repo, path, message, content };
-  if (sha) params.sha = sha;
-  await octokit.repos.createOrUpdateFileContents(params);
-}
-
-async function fetchLabeledIssues(octokit, owner, repo) {
-  const { data } = await octokit.issues.listForRepo({
-    owner, repo, state: 'all', labels: HUB_ISSUE_LABEL, per_page: 100
-  });
-  return data;
-}
-
-function reactionCounts(issue) {
-  const r = issue && issue.reactions;
-  return { thumbsUp: (r && r['+1']) || 0, thumbsDown: (r && r['-1']) || 0 };
-}
-
-function feedbackChanged(existing, counts) {
-  if (!existing) return true;
-  return existing.thumbsDown !== counts.thumbsDown || existing.thumbsUp !== counts.thumbsUp;
-}
-
-// Collects feedback for one spoke. Only decisions with outcome 'created'
-// ever have a non-null issueUrl (confirmed against makeLogEntry in both
-// autonomous_agent.js files) - anything else is skipped, there's nothing to
-// match a reaction to. Matches by exact issueUrl === issue.html_url string
-// equality; both come from the same GitHub field, so this is reliable
-// without needing to parse an issue number out of the URL.
-//
-// Same retry-on-conflict shape as prune-logs.js's pruneSpoke: re-read the
-// live log fresh on every attempt, in case a concurrent heartbeat run
-// appended a new decision in the same window. Only writes if something
-// actually changed - a run with no new reactions writes nothing.
-export async function collectFeedbackForSpoke(octokit, spoke, { now = Date.now(), maxAttempts = 3 } = {}) {
-  const issues = await fetchLabeledIssues(octokit, spoke.owner, spoke.repo);
-  const issuesByUrl = new Map(issues.map((issue) => [issue.html_url, issue]));
-
-  let lastError;
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    const { entries, sha } = await readJsonArrayFile(octokit, spoke.owner, spoke.repo, DECISION_LOG_PATH);
-
-    const updated = entries.map((entry) => {
-      if (!entry || !entry.issueUrl) return entry;
-      const issue = issuesByUrl.get(entry.issueUrl);
-      if (!issue) return entry;
-      const counts = reactionCounts(issue);
-      // Only a real negative signal is worth recording - a plain thumbs-up
-      // with no thumbs-down isn't feedback the system needs to act on.
-      if (counts.thumbsDown === 0) return entry;
-      if (!feedbackChanged(entry.feedback, counts)) return entry;
-      return { ...entry, feedback: { thumbsUp: counts.thumbsUp, thumbsDown: counts.thumbsDown, checkedAt: new Date(now).toISOString() } };
-    });
-
-    const changedCount = updated.filter((entry, i) => entry !== entries[i]).length;
-    if (changedCount === 0) {
-      return { owner: spoke.owner, repo: spoke.repo, updated: 0 };
-    }
-
-    try {
-      await writeJsonArrayFile(octokit, spoke.owner, spoke.repo, DECISION_LOG_PATH, updated, sha, 'chore: record maintainer feedback on filed issues');
-      return { owner: spoke.owner, repo: spoke.repo, updated: changedCount };
-    } catch (e) {
-      lastError = e;
-      // Loop and retry with a fresh read on the next iteration.
-    }
-  }
-  throw lastError;
-}
-
-export async function collectFeedbackForAllSpokes(octokit, options = {}) {
-  const { octokitFactory, spokesOverride, tenantsOverride, ...collectOptions } = options;
-  const spokes = spokesOverride || loadSpokesRegistry();
-  const tenants = tenantsOverride || loadTenantsRegistry();
-  const results = [];
-  for (const spoke of spokes) {
-    try {
-      let spokeOctokit = octokit;
-      if (octokitFactory) {
-        const tenantId = resolveTenantIdForSpoke(spoke.owner, spoke.repo, spokes);
-        const tenant = findTenant(tenantId, tenants);
-        // Read-only-adjacent maintenance script - best-effort-with-some-token
-        // is the right behavior here (matches doctor.js/health-report.js/
-        // prune-logs.js's identical, deliberate fallback), unlike the
-        // hard-skip rule in api/autonomous_agent.js/api/recursive_learning.js.
-        const resolved = tenant ? await resolveSecretRef(tenant.githubCredentialRef) : null;
-        const token = resolved || process.env.GLOBAL_GITHUB_TOKEN;
-        spokeOctokit = octokitFactory(token);
-      }
-      results.push(await collectFeedbackForSpoke(spokeOctokit, spoke, collectOptions));
-    } catch (e) {
-      results.push({ owner: spoke.owner, repo: spoke.repo, error: e.message });
-    }
-  }
-  return results;
-}
-
-// CLI entry point - only runs when this file is executed directly, not
-// when the test harness imports collectFeedbackForSpoke/collectFeedbackForAllSpokes.
-if (import.meta.url === `file://${process.argv[1]}`) {
-  const octokit = new Octokit({ auth: process.env.GLOBAL_GITHUB_TOKEN });
-  const octokitFactory = (token) => new Octokit({ auth: token });
-
-  collectFeedbackForAllSpokes(octokit, { octokitFactory })
-    .then((results) => {
-      console.log(JSON.stringify(results, null, 2));
-      if (results.some((r) => r.error)) process.exitCode = 1;
-    })
-    .catch((err) => {
-      console.error(err);
-      process.exitCode = 1;
-    });
-}"""
-        },
-
-        {
             "path": "scripts/doctor.js",
             "content": """// Pre-flight health check for the hub + every registered spoke - checks
 // exactly the class of bug found live this session: GLOBAL_GITHUB_TOKEN
@@ -3410,9 +2848,8 @@ export async function runDoctor(octokit, { fetchImpl = fetch, env = process.env,
   }
 
   // Read-only diagnostic tool, not request-serving credential resolution -
-  // best-effort-with-some-token is the right behavior here (matches
-  // health-report.js/prune-logs.js/collect-issue-feedback.js's identical,
-  // deliberate fallback), unlike the hard-skip rule in
+  // best-effort-with-some-token is the right behavior here, unlike the
+  // hard-skip rule in
   // api/autonomous_agent.js/api/recursive_learning.js.
   const resolveOctokitForSpoke = async (spoke) => {
     if (!octokitFactory) return octokit;
@@ -3484,8 +2921,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
 //     [--status active] [--spoke owner/repo ...] [--dry-run]
 //
 // Trust model: writes DIRECTLY to the local tenants.json/spokes.json on
-// disk (no PR), same as scripts/prune-logs.js's own direct-write
-// precedent. recursive_learning.js's PR-gate exists specifically to put a
+// disk (no PR), as the hub's own log writes do. recursive_learning.js's PR-gate exists specifically to put a
 // human between UNTRUSTED, AI-generated content and the repo - an
 // operator running this CLI by hand, with their own already-trusted
 // credentials, already IS that human. Routing an already-reviewed,
@@ -3731,7 +3167,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         },
 
         # 4. AUTOMATION (GitHub Actions workflows - self-reflect, maintenance,
-        # health reporting, recursive learning). Without these, api/*.js and
+        # recursive learning). Without these, api/*.js and
         # scripts/*.js above are never actually invoked on any schedule - a
         # freshly-scaffolded hub would otherwise deploy successfully to Vercel
         # and sit there completely inert.
@@ -3770,124 +3206,6 @@ jobs:
               "callerKey": "${{ secrets.TENANT_CALLER_KEY }}"
             }'"""
         },
-        {
-            "path": ".github/workflows/prune-logs.yml",
-            "content": """name: Prune Decision Logs
-
-on:
-  schedule:
-    - cron: '0 0 * * 0'  # Weekly, Sunday at midnight UTC
-  workflow_dispatch:
-    inputs:
-      dry_run:
-        description: 'Report what would move without writing anything'
-        type: boolean
-        default: false
-
-jobs:
-  prune:
-    runs-on: ubuntu-latest
-    # GLOBAL_GITHUB_TOKEN (a PAT secret) does every cross-repo read and
-    # write; the built-in token only needs to check this repo out.
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Install Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '20'
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Prune old decision-log entries across all registered spokes
-        env:
-          # Mirrors the Vercel env var of the same name - an Actions runner
-          # can't read Vercel's env, so this needs its own copy of the token
-          # as a repo secret, with cross-repo write access to every spoke.
-          GLOBAL_GITHUB_TOKEN: ${{ secrets.GLOBAL_GITHUB_TOKEN }}
-          DRY_RUN: ${{ inputs.dry_run }}
-        run: node scripts/prune-logs.js"""
-        },
-        {
-            "path": ".github/workflows/health-report.yml",
-            "content": """name: Health Report
-
-on:
-  schedule:
-    - cron: '0 6 * * 1'  # Weekly, Monday at 6 AM UTC
-  workflow_dispatch:
-
-jobs:
-  report:
-    runs-on: ubuntu-latest
-    # Only governs the auto-generated GITHUB_TOKEN (used below by checkout) -
-    # the script's actual GitHub calls authenticate with the GLOBAL_GITHUB_TOKEN
-    # secret instead, so this block doesn't grant those anything. Listed
-    # explicitly (rather than left off) so a future repo-visibility change
-    # doesn't silently drop checkout's read access - declaring any permissions
-    # here sets every unlisted scope to 'none'.
-    permissions:
-      contents: read
-      issues: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Install Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '20'
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Build and publish the Mothership health report
-        env:
-          # Mirrors the Vercel env var of the same name - an Actions runner
-          # can't read Vercel's env, so this needs its own copy as a repo
-          # secret, with read access to every registered spoke plus write
-          # access to this repo (to update the pinned report issue).
-          GLOBAL_GITHUB_TOKEN: ${{ secrets.GLOBAL_GITHUB_TOKEN }}
-        run: node scripts/health-report.js"""
-        },
-        {
-            "path": ".github/workflows/collect-issue-feedback.yml",
-            "content": """name: Collect Issue Feedback
-
-on:
-  schedule:
-    - cron: '0 6 * * 6'  # Weekly, Saturday at 06:00 UTC - offset from prune-logs.yml/health-report.yml's Sunday/Monday cadence
-  workflow_dispatch:
-
-jobs:
-  collect-feedback:
-    runs-on: ubuntu-latest
-    # GLOBAL_GITHUB_TOKEN (a PAT secret) does every cross-repo read and
-    # write; the built-in token only needs to check this repo out.
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Install Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '20'
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Record maintainer feedback (issue reactions) across all registered spokes
-        env:
-          # Mirrors the Vercel env var of the same name - an Actions runner
-          # can't read Vercel's env, so this needs its own copy of the token
-          # as a repo secret, with cross-repo write access to every spoke.
-          GLOBAL_GITHUB_TOKEN: ${{ secrets.GLOBAL_GITHUB_TOKEN }}
-        run: node scripts/collect-issue-feedback.js"""
-        },
-
         {
             "path": ".github/workflows/doctor.yml",
             "content": """name: Doctor
@@ -3982,8 +3300,7 @@ jobs:
 
 # Deliberately workflow_dispatch-only, no schedule - same trust/exposure
 # model as doctor.yml: an operator triggers this by hand when actually
-# provisioning someone, never on a clock. Unlike doctor.js/prune-logs.js's
-# workflows (which write via the GitHub Contents API directly),
+# provisioning someone, never on a clock.
 # scripts/provision-tenant.js writes to the local checkout on disk - this
 # job commits and pushes that change itself, since nothing else will.
 on:

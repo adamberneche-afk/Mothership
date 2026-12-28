@@ -2,8 +2,7 @@ name: Provision Tenant
 
 # Deliberately workflow_dispatch-only, no schedule - same trust/exposure
 # model as doctor.yml: an operator triggers this by hand when actually
-# provisioning someone, never on a clock. Unlike doctor.js/prune-logs.js's
-# workflows (which write via the GitHub Contents API directly),
+# provisioning someone, never on a clock.
 # scripts/provision-tenant.js writes to the local checkout on disk - this
 # job commits and pushes that change itself, since nothing else will.
 on:

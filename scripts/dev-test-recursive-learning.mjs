@@ -186,7 +186,7 @@ async function testUsesTheRepoActualDefaultBranchNotHardcodedMain() {
 }
 
 async function testPromptIncludesNegativeMaintainerFeedbackSummary() {
-  console.log('the prompt includes a MAINTAINER FEEDBACK line naming a real negative-feedback count when scripts/collect-issue-feedback.js has recorded one');
+  console.log('the prompt includes a MAINTAINER FEEDBACK line naming a real negative-feedback count when gas/weekly_jobs.js has recorded one');
   const filesWithFeedback = {
     ...SPOKE_FILES,
     'fake-owner/fake-spoke:ai_decision_log.json': JSON.stringify([

@@ -164,9 +164,8 @@ export async function runDoctor(octokit, { fetchImpl = fetch, env = process.env,
   }
 
   // Read-only diagnostic tool, not request-serving credential resolution -
-  // best-effort-with-some-token is the right behavior here (matches
-  // health-report.js/prune-logs.js/collect-issue-feedback.js's identical,
-  // deliberate fallback), unlike the hard-skip rule in
+  // best-effort-with-some-token is the right behavior here, unlike the
+  // hard-skip rule in
   // api/autonomous_agent.js/api/recursive_learning.js.
   const resolveOctokitForSpoke = async (spoke) => {
     if (!octokitFactory) return octokit;

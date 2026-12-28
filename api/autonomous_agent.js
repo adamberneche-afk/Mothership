@@ -54,7 +54,7 @@ const HUB_ISSUE_LABEL = 'cto-hub-auto';
 
 const DECISION_LOG_PATH = 'ai_decision_log.json';
 // Overflow guard so the log can't grow unbounded before a real retention
-// policy exists (that's scripts/prune-logs.js's job, not this handler's).
+// policy exists (that's gas/weekly_jobs.js's job, not this handler's).
 const DECISION_LOG_MAX_ENTRIES = 500;
 // How many of the most recent decisions get fed back into the prompt as
 // context, so the model doesn't re-report something already logged.
@@ -90,14 +90,17 @@ const MODE_INSTRUCTIONS = {
 // no database in this stack, so "how many have we filed today" has to be
 // computed from GitHub itself every time, not tracked in memory (a Vercel
 // function's memory doesn't survive between invocations anyway).
-// The hub commits its own logs (appendDecisionLogEntry, recordUsageEvent)
+// The hub commits its own logs (appendDecisionLogEntry, recordUsageEvent,
+// the weekly jobs in gas/weekly_jobs.js)
 // with the owner's token, so they carry no bot author. Reviewing one writes
 // another, and it hides the real commit beneath it. These are exactly the
-// two messages those functions write; anything else, such as the same words
+// messages those functions write; anything else, such as the same words
 // with a "(#12)" or a body, is a real commit.
 const HUB_LOG_COMMIT_PATTERNS = [
   /^chore: log [a-z]+ decision \([a-z_]+\)$/,
-  /^chore: record [a-z_]+ usage for tenant [\w-]+$/
+  /^chore: record [a-z_]+ usage for tenant [\w-]+$/,
+  /^chore: record maintainer feedback on filed issues$/,
+  /^chore: (archive old decision-log entries|prune archived entries from decision log)$/
 ];
 // Every review adds a commit to the hub's repo, so a quiet month can bury
 // its last real commit under hundreds of them.
@@ -199,8 +202,8 @@ function makeLogEntry({ mode, commitSha, outcome, issueUrl = null, summary = nul
 // tenant-scoped one used for spoke operations - see processRequest's
 // factory-vs-hubOctokit split below.
 //
-// Same read-modify-write-with-retry shape as appendDecisionLogEntry/
-// scripts/prune-logs.js - reused, not reinvented.
+// Same read-modify-write-with-retry shape as appendDecisionLogEntry -
+// reused, not reinvented.
 function usageLogPath(tenantId) {
   return `usage/${tenantId}.json`;
 }

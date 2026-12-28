@@ -41,7 +41,8 @@ export const GAS_PROJECT_FILES = [
   'gas/recursive_learning.js',
   'gas/review_queue.js',
   'gas/settings.js',
-  'gas/spoke_poller.js'
+  'gas/spoke_poller.js',
+  'gas/weekly_jobs.js'
 ];
 
 // files/cwd are injectable so tests can point this at a scratch git repo

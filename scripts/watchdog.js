@@ -11,7 +11,7 @@
 // to eventually notice.
 //
 // Two checks, one pinned issue (same "update in place, never spam a new
-// issue" pattern as health-report.js's publishReport):
+// issue" pattern as publishHealthReport_ in gas/weekly_jobs.js):
 //   1. actionlint against every .github/workflows/*.yml file — catches
 //      both plain YAML syntax errors and GitHub-Actions-expression-context
 //      errors (e.g. a bare secrets.X inside an if:) a generic YAML parser
@@ -143,7 +143,7 @@ async function findExistingWatchdogIssue(octokit) {
   return data.find((issue) => issue.title === WATCHDOG_ISSUE_TITLE) || null;
 }
 
-// Same update-in-place pattern as health-report.js's publishReport — one
+// Same update-in-place pattern as publishHealthReport_ in gas/weekly_jobs.js — one
 // pinned issue, reopened if a human closed it, never a fresh issue per run.
 export async function publishWatchdogReport(octokit, body) {
   const existing = await findExistingWatchdogIssue(octokit);

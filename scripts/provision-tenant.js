@@ -26,8 +26,7 @@
 // re-writing the whole registry file rather than editing it in place.
 //
 // Trust model: writes DIRECTLY to the local tenants.json/spokes.json on
-// disk (no PR), same as scripts/prune-logs.js's own direct-write
-// precedent. recursive_learning.js's PR-gate exists specifically to put a
+// disk (no PR), as the hub's own log writes do. recursive_learning.js's PR-gate exists specifically to put a
 // human between UNTRUSTED, AI-generated content and the repo - an
 // operator running this CLI by hand, with their own already-trusted
 // credentials, already IS that human. Routing an already-reviewed,
