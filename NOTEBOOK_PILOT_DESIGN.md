@@ -156,7 +156,7 @@ The hub never shares a Doc or a notebook. Sharing stays the owner's choice, by h
 
 ## The other repos
 
-- **Argoloth:** has its own publisher as of 2026-12-28, at the owner's request (on its working branch, not yet merged or deployed). Its story lives in its own Sheets, not in GitHub, so its own Apps Script project publishes them. **The hub must not publish an Argoloth notebook too.** The notebook holds the game master's secrets and is never shared. Reviews of Argoloth still wait for a paid key.
+- **Argoloth:** has its own publisher as of 2026-12-28, at the owner's request (merged in Argoloth #17, not yet deployed). Its story lives in its own Sheets, not in GitHub, so its own Apps Script project publishes them. **The hub must not publish an Argoloth notebook too.** The notebook holds the game master's secrets and is never shared. Reviews of Argoloth still wait for a paid key.
 - **TSO:** leave out its weekly issue exports (80 MB). Waits on whether TSO continues. On hold by the owner's instruction.
 - **KOS:** keeps its own publisher, in its own account. Two publishers for one notebook would fight.
 
