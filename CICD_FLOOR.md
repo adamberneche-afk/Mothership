@@ -44,9 +44,9 @@ The engineering rules behind these are the Portfolio Standards in
 `universal_lessons.md`. Three are held by CI rather than by review:
 
 - **Pinned actions, linted before merge.** `actionlint` also runs on every
-  pull request, not only in the weekly watchdog. Mothership and KOS do both;
-  Argoloth and TSO do neither yet.
-- **`npm run check` runs what CI runs.** Mothership and KOS have it.
+  pull request, not only in the weekly watchdog. Mothership, KOS and Argoloth
+  do both; TSO does neither yet.
+- **`npm run check` runs what CI runs.** Mothership, KOS and Argoloth have it.
 - **No job stays red.** A scheduled job that fails twice in a row is fixed,
   removed, or given a written exception with an owner and an end date.
 - **Pinned-issue alerting.** Anything that reports findings on a schedule
@@ -140,7 +140,8 @@ Reusing that beats introducing a second mechanism alongside it.
    self-report-then-compare shape as `deploy-drift`. **Not built yet**
    (`SESSION_HANDOFF.md` item 17). Until it is, copies drift unnoticed: on
    2026-12-24 Argoloth's and TSO's doc-link-check and doc-placeholder-check
-   were behind the pinned ones here.
+   were behind the pinned ones here (Argoloth's were renewed 2026-12-28). The
+   pins themselves may differ, because Dependabot moves them in each repo.
 
 ### Constraints a distributed artifact must satisfy
 
