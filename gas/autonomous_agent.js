@@ -155,7 +155,7 @@ function resolveSecretRef(ref, scriptProperties) {
 }
 
 // The hub commits its own logs (appendDecisionLogEntry, recordUsageEvent,
-// collectSpokeFeedback_ in gas/weekly_jobs.js)
+// the weekly jobs in gas/weekly_jobs.js)
 // with the owner's token, so they carry no bot author. Reviewing one writes
 // another, and it hides the real commit beneath it. These are exactly the
 // messages those functions write; anything else, such as the same words
@@ -163,7 +163,8 @@ function resolveSecretRef(ref, scriptProperties) {
 const HUB_LOG_COMMIT_PATTERNS = [
   /^chore: log [a-z]+ decision \([a-z_]+\)$/,
   /^chore: record [a-z_]+ usage for tenant [\w-]+$/,
-  /^chore: record maintainer feedback on filed issues$/
+  /^chore: record maintainer feedback on filed issues$/,
+  /^chore: (archive old decision-log entries|prune archived entries from decision log)$/
 ];
 // Every review adds a commit to the hub's repo, so a quiet month can bury
 // its last real commit under hundreds of them.

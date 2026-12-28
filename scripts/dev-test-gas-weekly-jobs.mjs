@@ -1,5 +1,5 @@
 // Local verification harness for gas/weekly_jobs.js - the weekly health
-// report and issue-feedback jobs. Runs the real files against one fake
+// report, issue-feedback and log-pruning jobs. Runs the real files against one fake
 // GitHub that keeps its files, issues and commits between runs, so a second
 // run sees what the first one wrote.
 //
@@ -42,12 +42,15 @@ function httpError(status) {
 
 // files: { 'o/a:path': value } (a string is stored as is, anything else as
 // JSON). issues: { 'o/a': [issue] }. failing: { 'o/a': status } fails every
-// read of that repo. conflicts: how many writes answer 409 first.
-function makeGithub({ files = {}, issues = {}, failing = {}, conflicts = 0 } = {}) {
+// read of that repo. conflicts: how many
+// writes (to conflictPath, if given) answer 409 first.
+function makeGithub({ files = {}, issues = {}, failing = {}, conflicts = 0, conflictPath = '' } = {}) {
   const store = Object.fromEntries(Object.entries(files).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)]));
   const commits = [];
   const reads = [];
-  let version = 1;
+  const versions = {}; // per file, as GitHub's shas are
+  const shaOf = (key) => (store[key] === undefined ? undefined : `${key}@${versions[key] || 0}`);
+  const bump = (key) => { versions[key] = (versions[key] || 0) + 1; };
   const guard = (owner, repo) => {
     reads.push(`${owner}/${repo}`);
     if (failing[`${owner}/${repo}`]) throw httpError(failing[`${owner}/${repo}`]);
@@ -58,15 +61,17 @@ function makeGithub({ files = {}, issues = {}, failing = {}, conflicts = 0 } = {
     repos: {
       getContent: ({ owner, repo, path }) => {
         guard(owner, repo);
-        const text = store[`${owner}/${repo}:${path}`];
+        const key = `${owner}/${repo}:${path}`;
+        const text = store[key];
         if (text === undefined) throw httpError(404);
-        return { data: { content: b64(text), sha: `v${version}` } };
+        return { data: { content: b64(text), sha: shaOf(key) } };
       },
       createOrUpdateFileContents: ({ owner, repo, path, message, content, sha }) => {
-        if (conflicts > 0) { conflicts--; version++; throw httpError(409); }
-        if (sha !== `v${version}`) throw httpError(409);
-        version++;
-        store[`${owner}/${repo}:${path}`] = unb64(content);
+        const key = `${owner}/${repo}:${path}`;
+        if (conflicts > 0 && path.endsWith(conflictPath)) { conflicts--; bump(key); throw httpError(409); }
+        if (sha !== shaOf(key)) throw httpError(409);
+        bump(key);
+        store[key] = unb64(content);
         commits.push(message);
         return { data: {} };
       }
@@ -162,9 +167,9 @@ console.log('health report: a spoke that cannot be read is an error, and the rep
   check('the status record says why', /401/.test(JSON.parse(d.props.getProperty('WEEKLY_JOBS_STATUS')).healthReport.error));
 }
 
-console.log('both jobs: an unreadable registry fails the run, and an inactive spoke is left alone');
+console.log('all jobs: an unreadable registry fails the run, and an inactive spoke is left alone');
 {
-  for (const [name, job] of [['healthReport', ctx.runHealthReport_], ['issueFeedback', ctx.runIssueFeedback_]]) {
+  for (const [name, job] of [['healthReport', ctx.runHealthReport_], ['issueFeedback', ctx.runIssueFeedback_], ['pruneLogs', ctx.runPruneLogs_]]) {
     const down = makeGithub({ failing: { 'hub/h': 401 } });
     check(`${name}: registry unreadable`, /spokes\.json.*401/.test(thrownBy(() => ctx.runWeeklyJob_(name, job, deps(down, { spokesOverride: undefined })))));
     const g = makeGithub();
@@ -173,9 +178,9 @@ console.log('both jobs: an unreadable registry fails the run, and an inactive sp
   }
 }
 
-console.log("both jobs: each spoke is read with its own tenant's credential");
+console.log("all jobs: each spoke is read with its own tenant's credential");
 {
-  for (const job of [ctx.runHealthReport_, ctx.runIssueFeedback_]) {
+  for (const job of [ctx.runHealthReport_, ctx.runIssueFeedback_, ctx.runPruneLogs_]) {
     const tokens = [];
     const spoke = makeGithub();
     const hub = makeGithub();
@@ -237,6 +242,48 @@ console.log('feedback: a log that cannot be read is an error and is never overwr
   check('the other spoke was still done', g.log('o/b')[0].feedback.thumbsDown === 1);
 }
 
+const ARCHIVE = 'ai_decision_log_archive.json';
+const archive = (g, repo = 'o/a') => (g.store[`${repo}:${ARCHIVE}`] ? JSON.parse(g.store[`${repo}:${ARCHIVE}`]) : null);
+const shas = (entries) => entries.map((e) => e.commitSha).join();
+const mixed = () => [decision(200, 'created'), decision(91, 'no_findings'), decision(89, 'no_findings'), decision(1, 'created')];
+
+console.log('prune: entries past 90 days move to the archive, and a second run writes nothing');
+{
+  const undated = { commitSha: 'undated', mode: 'debug' };
+  const g = makeGithub({ files: { [`o/a:${LOG}`]: [...mixed(), undated], [`o/a:${ARCHIVE}`]: [decision(300, 'created')], [`o/b:${LOG}`]: [decision(1, 'created')] } });
+  const preview = ctx.runPruneLogs_(deps(g, { dryRun: true })).results;
+  check('a preview counts them and writes nothing', preview[0].moved === 2 && preview[1].moved === 0 && g.commits.length === 0);
+  const first = ctx.runPruneLogs_(deps(g)).results;
+  check('two moved from one spoke, none from the other', first[0].moved === 2 && first[1].moved === 0);
+  check('the log keeps the recent and the undated', shas(g.log('o/a')) === 'c89,c1,undated');
+  check('the archive gains them after what it had', shas(archive(g)) === 'c300,c200,c91');
+  check('the archive is written first', /archive old/.test(g.commits[0]) && /prune archived/.test(g.commits[1]) && g.commits.length === 2);
+  ctx.runPruneLogs_(deps(g));
+  check('the second run changes nothing', g.commits.length === 2);
+  const history = [...g.commits].map((message, i) => ({ sha: `p${i}`, commit: { message } })).concat({ sha: 'real', commit: { message: 'Real change' } });
+  check("the poller passes over the job's own commits", ctx.findNewestRealCommitSha_({ repos: { listCommits: () => ({ data: history }) } }, 'o', 'a') === 'real');
+}
+
+console.log('prune: a failure between the two writes loses nothing and archives nothing twice');
+{
+  const files = { [`o/a:${LOG}`]: mixed() };
+  const once = makeGithub({ files, conflicts: 1, conflictPath: LOG });
+  check('the retry finishes the job', ctx.runPruneLogs_(deps(once)).results[0].moved === 2 && shas(once.log('o/a')) === 'c89,c1' && shas(archive(once)) === 'c200,c91');
+  const stuck = makeGithub({ files, conflicts: 3, conflictPath: LOG });
+  check('three failures fail the run', /after 3 attempts/.test(thrownBy(() => ctx.runWeeklyJob_('pruneLogs', ctx.runPruneLogs_, deps(stuck)))));
+  check('the log is still whole', stuck.log('o/a').length === 4 && archive(stuck).length === 2);
+  ctx.runPruneLogs_(deps(stuck));
+  check('the next run finishes, with no duplicates', stuck.log('o/a').length === 2 && archive(stuck).length === 2);
+}
+
+console.log('prune: a log or archive that cannot be read fails the run and changes nothing');
+{
+  const g = makeGithub({ files: { [`o/a:${LOG}`]: mixed(), [`o/a:${ARCHIVE}`]: '[{"cut off' }, failing: { 'o/b': 401 } });
+  const message = thrownBy(() => ctx.runWeeklyJob_('pruneLogs', ctx.runPruneLogs_, deps(g)));
+  check('the run fails, naming both', /o\/a: .*archive.*not valid JSON/.test(message) && /o\/b: .*401/.test(message));
+  check('nothing was written', g.commits.length === 0 && g.log('o/a').length === 4);
+}
+
 console.log('status: each job keeps its own last run, and a good run clears the error');
 {
   const d = deps(makeGithub({ failing: { 'o/a': 500 } }));
@@ -262,7 +309,7 @@ console.log('the trigger handlers: real wiring, locked, and closed to visitors')
   });
   let released = 0;
   const load = (over) => loadGasGlobals('Code.js', ...FILES, { Logger: makeFakeLogger(), ...seed(over) });
-  const handlers = ['publishWeeklyHealthReport', 'collectIssueFeedback'];
+  const handlers = ['publishWeeklyHealthReport', 'collectIssueFeedback', 'pruneDecisionLogs'];
 
   for (const h of handlers) {
     const before = released;
@@ -279,7 +326,7 @@ console.log('the trigger handlers: real wiring, locked, and closed to visitors')
     Session: { getActiveUser: () => ({ getEmail: () => '' }), getEffectiveUser: () => ({ getEmail: () => 'owner@example.com' }) },
     ScriptApp: { getProjectTriggers: () => [{ getUniqueId: () => 'real' }] }
   });
-  for (const h of [...handlers, 'showWeeklyJobsStatus', 'installWeeklyJobTriggers']) {
+  for (const h of [...handlers, 'showWeeklyJobsStatus', 'installWeeklyJobTriggers', 'previewPruneDecisionLogs']) {
     check(`${h}: a visitor is refused`, /^Unauthorized/.test(thrownBy(() => visitor[h]({ triggerUid: 'made-up' }))));
   }
   check('none of those reached GitHub', http.length === calls);

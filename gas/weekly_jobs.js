@@ -1,6 +1,7 @@
-// The hub's two weekly jobs over every spoke. Both were GitHub Actions
-// workflows until 2026-12-28 and failed for months on a stale copy of the
-// GitHub token. Here they use the hub's own GLOBAL_GITHUB_TOKEN Script
+// The hub's three weekly jobs over every spoke. All were GitHub Actions
+// workflows until 2026-12-28, on a stale copy of the GitHub token: two
+// failed every week, and pruning read each rejected request as an empty log
+// and passed. Here they use the hub's own GLOBAL_GITHUB_TOKEN Script
 // Property, the one the spoke poller already depends on.
 //
 //   publishWeeklyHealthReport (Mondays): one pinned issue on the hub repo,
@@ -9,20 +10,26 @@
 //   collectIssueFeedback (Saturdays): copies a thumbs-down on a hub-filed
 //     issue onto its ai_decision_log.json entry, where recursive_learning.js
 //     reads it.
+//   pruneDecisionLogs (Sundays): moves decisions older than 90 days from
+//     ai_decision_log.json to ai_decision_log_archive.json.
 //
-// A failed read is an error, never "no activity" or "no feedback". One
-// spoke's failure doesn't stop the others, but the run then ends by
-// throwing, so Apps Script reports it to the owner. Only a decision log
-// that doesn't exist yet (404) reads as empty.
+// A failed read is an error, never "no activity", "no feedback" or "nothing
+// to prune". One spoke's failure doesn't stop the others, but the run then
+// ends by throwing, so Apps Script reports it to the owner. Only a log that
+// doesn't exist yet (404) reads as empty.
 //
 // Each job's last run is kept in WEEKLY_JOBS_STATUS (showWeeklyJobsStatus()).
-// Either job can be run by hand from the editor at any time.
+// Any job can be run by hand from the editor at any time.
 
 const HEALTH_REPORT_ISSUE_LABEL = 'mothership-health-report';
 const HEALTH_REPORT_ISSUE_TITLE = 'Mothership Health Report';
 const HEALTH_REPORT_WINDOW_DAYS = 7;
-// Listed in HUB_LOG_COMMIT_PATTERNS, so the poller doesn't review it.
+const DECISION_LOG_ARCHIVE_PATH = 'ai_decision_log_archive.json';
+const DECISION_LOG_RETENTION_DAYS = 90;
+// All three are in HUB_LOG_COMMIT_PATTERNS, so the poller doesn't review them.
 const FEEDBACK_COMMIT_MESSAGE = 'chore: record maintainer feedback on filed issues';
+const ARCHIVE_COMMIT_MESSAGE = 'chore: archive old decision-log entries';
+const PRUNE_COMMIT_MESSAGE = 'chore: prune archived entries from decision log';
 const WEEKLY_JOBS_STATUS_KEY = 'WEEKLY_JOBS_STATUS';
 
 // Runs perSpoke(github, spoke) for each active spoke, with that spoke's own
@@ -143,6 +150,35 @@ function runHealthReport_(deps) {
   return { published, results };
 }
 
+// --- Rewriting a decision log --------------------------------------------
+
+function writeJsonLog_(github, base64Encode, { owner, repo }, path, entries, sha, message) {
+  const params = { owner, repo, path, message, content: base64Encode(JSON.stringify(entries, null, 2)) };
+  if (sha) params.sha = sha;
+  github.repos.createOrUpdateFileContents(params);
+}
+
+// Reads the log, asks plan(entries) what to change (null for nothing), and
+// has write(change, sha) make it. A write that loses a race with a review
+// logging a decision starts over from a fresh read, so that decision isn't
+// lost; a failed read of the log doesn't retry, it fails the spoke. Returns
+// the change made, or null.
+function rewriteDecisionLog_(github, base64Decode, { owner, repo }, plan, write) {
+  let lastError = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const { entries, sha } = readJsonArrayLog_(github, base64Decode, owner, repo, DECISION_LOG_PATH);
+    const change = plan(entries);
+    if (!change) return null;
+    try {
+      write(change, sha);
+      return change;
+    } catch (e) {
+      lastError = e;
+    }
+  }
+  throw new Error(`Could not rewrite ${DECISION_LOG_PATH} in ${owner}/${repo} after 3 attempts: ${lastError.message}`);
+}
+
 // --- Issue feedback ------------------------------------------------------
 
 // The entry with its issue's reaction counts, or the same object if there
@@ -160,35 +196,56 @@ function withFeedback_(entry, issuesByUrl, now) {
   return Object.assign({}, entry, { feedback: { thumbsUp, thumbsDown, checkedAt: now.toISOString() } });
 }
 
-// Writes only when a count changed. A write that loses a race with a review
-// logging a decision starts over from a fresh read; a failed read doesn't
-// retry, it fails the spoke.
-function collectSpokeFeedback_(github, { base64Encode, base64Decode, now = new Date() }, { owner, repo }) {
+// Writes only when a count changed.
+function collectSpokeFeedback_(github, { base64Encode, base64Decode, now = new Date() }, spoke) {
+  const { owner, repo } = spoke;
   const { data: issues } = github.issues.listForRepo({ owner, repo, state: 'all', labels: HUB_ISSUE_LABEL, per_page: 100 });
   const issuesByUrl = {};
   issues.forEach((issue) => { issuesByUrl[issue.html_url] = issue; });
 
-  let lastError = null;
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const { entries, sha } = readJsonArrayLog_(github, base64Decode, owner, repo, DECISION_LOG_PATH);
+  const change = rewriteDecisionLog_(github, base64Decode, spoke, (entries) => {
     const updated = entries.map((entry) => withFeedback_(entry, issuesByUrl, now));
-    const changed = updated.filter((entry, i) => entry !== entries[i]).length;
-    if (changed === 0) return { updated: 0 };
-    try {
-      github.repos.createOrUpdateFileContents({
-        owner, repo, path: DECISION_LOG_PATH, message: FEEDBACK_COMMIT_MESSAGE,
-        content: base64Encode(JSON.stringify(updated, null, 2)), sha
-      });
-      return { updated: changed };
-    } catch (e) {
-      lastError = e;
-    }
-  }
-  throw new Error(`Could not write ${DECISION_LOG_PATH} in ${owner}/${repo} after 3 attempts: ${lastError.message}`);
+    const count = updated.filter((entry, i) => entry !== entries[i]).length;
+    return count ? { updated, count } : null;
+  }, ({ updated }, sha) => writeJsonLog_(github, base64Encode, spoke, DECISION_LOG_PATH, updated, sha, FEEDBACK_COMMIT_MESSAGE));
+  return { updated: change ? change.count : 0 };
 }
 
 function runIssueFeedback_(deps) {
   return { results: forEachActiveSpoke_(deps, (github, spoke) => collectSpokeFeedback_(github, deps, spoke)) };
+}
+
+// --- Pruning -------------------------------------------------------------
+
+function decisionKey_(entry) {
+  return `${entry && entry.timestamp}|${entry && entry.commitSha}|${entry && entry.mode}`;
+}
+
+// The archive is written before the log is cut, so a failure in between
+// leaves an entry in both files, never in neither. Entries already archived
+// are skipped, so the retry or next run that finishes the job doesn't
+// archive them twice. An entry with no readable date is kept.
+function pruneSpokeLog_(github, { base64Encode, base64Decode, now = new Date(), dryRun = false }, spoke) {
+  const cutoff = now.getTime() - DECISION_LOG_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+  const isOld = (entry) => !!(entry && entry.timestamp) && new Date(entry.timestamp).getTime() < cutoff;
+  const change = rewriteDecisionLog_(github, base64Decode, spoke, (entries) => {
+    const old = entries.filter(isOld);
+    return old.length ? { old, recent: entries.filter((entry) => !isOld(entry)) } : null;
+  }, ({ old, recent }, sha) => {
+    if (dryRun) return;
+    const archive = readJsonArrayLog_(github, base64Decode, spoke.owner, spoke.repo, DECISION_LOG_ARCHIVE_PATH);
+    const archived = new Set(archive.entries.map(decisionKey_));
+    const missing = old.filter((entry) => !archived.has(decisionKey_(entry)));
+    if (missing.length) {
+      writeJsonLog_(github, base64Encode, spoke, DECISION_LOG_ARCHIVE_PATH, archive.entries.concat(missing), archive.sha, ARCHIVE_COMMIT_MESSAGE);
+    }
+    writeJsonLog_(github, base64Encode, spoke, DECISION_LOG_PATH, recent, sha, PRUNE_COMMIT_MESSAGE);
+  });
+  return { moved: change ? change.old.length : 0 };
+}
+
+function runPruneLogs_(deps) {
+  return { results: forEachActiveSpoke_(deps, (github, spoke) => pruneSpokeLog_(github, deps, spoke)) };
 }
 
 // --- Running them --------------------------------------------------------
@@ -236,12 +293,21 @@ function runWeeklyJobLocked_(name, job) {
 
 function publishWeeklyHealthReport(e) { requireTriggerOrOwner_(e); return runWeeklyJobLocked_('healthReport', runHealthReport_); }
 function collectIssueFeedback(e) { requireTriggerOrOwner_(e); return runWeeklyJobLocked_('issueFeedback', runIssueFeedback_); }
+function pruneDecisionLogs(e) { requireTriggerOrOwner_(e); return runWeeklyJobLocked_('pruneLogs', runPruneLogs_); }
+
+// How many entries pruning would move per spoke. Writes nothing.
+function previewPruneDecisionLogs() {
+  requireOwner_();
+  const { results } = runPruneLogs_(Object.assign(buildHubDeps_(), { dryRun: true }));
+  Logger.log(`[WeeklyJobs] Pruning would move: ${JSON.stringify(results)}`);
+  return results;
+}
 
 // What each job's last run did - run from the editor's function picker.
 function showWeeklyJobsStatus() {
   requireOwner_();
   const status = readWeeklyJobsStatus_(PropertiesService.getScriptProperties());
-  Logger.log(Object.keys(status).length ? JSON.stringify(status) : '[WeeklyJobs] Neither job has run yet.');
+  Logger.log(Object.keys(status).length ? JSON.stringify(status) : '[WeeklyJobs] No job has run yet.');
   return status;
 }
 
@@ -264,6 +330,10 @@ function installWeeklyJobTriggers_() {
     ScriptApp.newTrigger('collectIssueFeedback').timeBased().onWeekDay(ScriptApp.WeekDay.SATURDAY).atHour(6).create();
     installed.push('collectIssueFeedback (Saturdays, 06:00)');
   }
-  Logger.log(installed.length ? `[WeeklyJobs] Installed: ${installed.join(', ')}.` : '[WeeklyJobs] Both triggers already installed.');
+  if (existing.indexOf('pruneDecisionLogs') === -1) {
+    ScriptApp.newTrigger('pruneDecisionLogs').timeBased().onWeekDay(ScriptApp.WeekDay.SUNDAY).atHour(6).create();
+    installed.push('pruneDecisionLogs (Sundays, 06:00)');
+  }
+  Logger.log(installed.length ? `[WeeklyJobs] Installed: ${installed.join(', ')}.` : '[WeeklyJobs] All three triggers already installed.');
   return installed;
 }

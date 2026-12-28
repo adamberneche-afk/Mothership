@@ -110,7 +110,7 @@ section('the tracked-path list is the one ci.yml consumes');
     ci.includes('sync-installer-copies.py --list'));
   check('ci.yml names the fix command in its error',
     ci.includes('Fix it with: python3 scripts/sync-installer-copies.py'));
-  check('ten paths are tracked', trackedPaths.length === 10,
+  check('eight paths are tracked', trackedPaths.length === 8,
     `got ${trackedPaths.length}`);
 }
 
@@ -193,7 +193,7 @@ section('every hazard at once round-trips through a real sync');
 {
   const dir = freshRepo();
   try {
-    const target = 'scripts/prune-logs.js';
+    const target = 'scripts/doctor.js';
     const nasty = [
       '// torture',
       String.raw`const a = 'tab\there newline\nthere';`,

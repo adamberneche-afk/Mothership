@@ -52,7 +52,6 @@ const BASE_TITLE = document.title;
 const HUB_WORKFLOWS = [
   { file: 'self-reflect.yml', label: 'Hub Self-Reflection' },
   { file: 'recursive-learning.yml', label: 'Recursive Learning' },
-  { file: 'prune-logs.yml', label: 'Prune Decision Logs' },
   { file: 'watchdog.yml', label: 'Scheduled-Job Watchdog' },
   { file: 'codeql.yml', label: 'CodeQL' },
 ];
