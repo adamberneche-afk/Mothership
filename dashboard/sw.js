@@ -9,7 +9,7 @@
 // the very next load (no longer stuck "waiting" until every tab closes), but
 // an *unbumped* CACHE_NAME still means the old cached files, not the new
 // ones, keep getting served.
-const CACHE_NAME = 'mothership-dashboard-v2';
+const CACHE_NAME = 'mothership-dashboard-v3';
 const APP_SHELL = [
   './',
   './index.html',

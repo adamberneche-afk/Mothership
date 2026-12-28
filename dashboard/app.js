@@ -1,4 +1,4 @@
-// Client-side port of scripts/health-report.js's buildReportForSpoke -
+// Client-side twin of gas/weekly_jobs.js's buildSpokeHealth_ -
 // same metrics, same window, same status inference - reading straight from
 // GitHub's public REST API instead of via octokit/Actions, since
 // Mothership and every spoke are public repos and this data is all
@@ -51,10 +51,8 @@ const BASE_TITLE = document.title;
 // operator needs a glance at here.
 const HUB_WORKFLOWS = [
   { file: 'self-reflect.yml', label: 'Hub Self-Reflection' },
-  { file: 'health-report.yml', label: 'Health Report' },
   { file: 'recursive-learning.yml', label: 'Recursive Learning' },
   { file: 'prune-logs.yml', label: 'Prune Decision Logs' },
-  { file: 'collect-issue-feedback.yml', label: 'Collect Issue Feedback' },
   { file: 'watchdog.yml', label: 'Scheduled-Job Watchdog' },
   { file: 'codeql.yml', label: 'CodeQL' },
 ];
@@ -295,11 +293,11 @@ async function fetchLatestWorkflowRun(owner, repo, file) {
   }
 }
 
-// Mirrors scripts/health-report.js's buildReportForSpoke - same fields, same
+// Mirrors gas/weekly_jobs.js's buildSpokeHealth_ - same fields, same
 // status-inference rules, plus distinct 'error'/'rate-limited'/'timed out'
-// statuses this client-side port needs that the Actions-run original
-// doesn't (a failed GitHub API call there is a workflow failure, not a UI
-// state to render).
+// statuses this client-side port needs that the hub's own
+// copy doesn't (a failed GitHub API call there fails the run, it is not a
+// UI state to render).
 async function buildReportForSpoke(spoke, windowStart) {
   const [issuesResult, logResult] = await Promise.all([
     countIssuesCreatedSince(spoke.owner, spoke.repo, windowStart),

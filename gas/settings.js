@@ -312,6 +312,7 @@ function installHubTriggers(token) {
   installDeployVersionReportTrigger_();
   installSpokePollerTriggers_();
   installFlowMonitorTrigger_();
+  installWeeklyJobTriggers_();
   const after = ScriptApp.getProjectTriggers().map((t) => t.getHandlerFunction());
   return { installed: after.filter((h) => before.indexOf(h) === -1), present: after };
 }

@@ -32,7 +32,7 @@ function fakeScriptApp(existing = []) {
   };
   return {
     _handlers: handlers,
-    WeekDay: { WEDNESDAY: 'WED', SUNDAY: 'SUN' },
+    WeekDay: { MONDAY: 'MON', WEDNESDAY: 'WED', SATURDAY: 'SAT', SUNDAY: 'SUN' },
     newTrigger: builder,
     getProjectTriggers: () => handlers.map((fn) => ({ getHandlerFunction: () => fn }))
   };
@@ -42,7 +42,7 @@ function hubContext({ adminToken = 'tok-1', existing = [] } = {}) {
   const props = adminToken ? { ADMIN_SETTINGS_TOKEN: adminToken } : {};
   const ScriptApp = fakeScriptApp(existing);
   const ctx = loadGasGlobals('constants.js', 'github.js', 'review_queue.js', 'autonomous_agent.js',
-    'deploy_version_report.js', 'spoke_poller.js', 'flow_monitor.js', 'settings.js', {
+    'deploy_version_report.js', 'spoke_poller.js', 'flow_monitor.js', 'weekly_jobs.js', 'settings.js', {
       ScriptApp,
       Logger: makeFakeLogger(),
       PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => (props[k] !== undefined ? props[k] : null) }) }
@@ -51,24 +51,25 @@ function hubContext({ adminToken = 'tok-1', existing = [] } = {}) {
 }
 
 const ALL_HANDLERS = ['runHarvestReviewResults', 'runHarvestLearningResults', 'runReportDeployVersionNow',
-  'pollSpokesDebug', 'pollSpokesHunt', 'pollSpokesRefactor', 'checkFlowsAnswering'];
+  'pollSpokesDebug', 'pollSpokesHunt', 'pollSpokesRefactor', 'checkFlowsAnswering',
+  'publishWeeklyHealthReport', 'collectIssueFeedback'];
 
 function testInstallsEveryHubTriggerOnce() {
-  console.log('installHubTriggers installs all seven hub triggers, then nothing on a second call');
+  console.log('installHubTriggers installs all nine hub triggers, then nothing on a second call');
   const { ctx, ScriptApp } = hubContext();
   const first = ctx.installHubTriggers('tok-1');
-  check('seven installed', first.installed.length === 7);
+  check('nine installed', first.installed.length === 9);
   check('every expected handler present', ALL_HANDLERS.every((h) => first.present.includes(h)));
   const second = ctx.installHubTriggers('tok-1');
   check('second call installs none', second.installed.length === 0);
-  check('no duplicates', ScriptApp._handlers.length === 7);
+  check('no duplicates', ScriptApp._handlers.length === 9);
 }
 
 function testReportsOnlyWhatItAdded() {
   console.log('a hub that already has some triggers reports only the new ones');
   const { ctx } = hubContext({ existing: ['runHarvestReviewResults', 'runHarvestLearningResults'] });
   const r = ctx.installHubTriggers('tok-1');
-  check('five installed', r.installed.length === 5 && !r.installed.includes('runHarvestReviewResults'));
+  check('seven installed', r.installed.length === 7 && !r.installed.includes('runHarvestReviewResults'));
 }
 
 function testRejectsWrongOrMissingToken() {
@@ -91,7 +92,7 @@ function testDoPostRoutesAndMapsUnauthorized() {
   const props = { ADMIN_SETTINGS_TOKEN: 'tok-1' };
   const ScriptApp = fakeScriptApp();
   const ctx = loadGasGlobals('constants.js', 'github.js', 'review_queue.js', 'autonomous_agent.js', 'recursive_learning.js',
-    'deploy_version_marker.js', 'deploy_version_report.js', 'spoke_poller.js', 'flow_monitor.js', 'settings.js', 'Code.js', {
+    'deploy_version_marker.js', 'deploy_version_report.js', 'spoke_poller.js', 'flow_monitor.js', 'weekly_jobs.js', 'settings.js', 'Code.js', {
       ScriptApp,
       Logger: makeFakeLogger(),
       UrlFetchApp: { fetch: () => ({ getResponseCode: () => 404, getContentText: () => '{}' }) },
@@ -101,7 +102,7 @@ function testDoPostRoutesAndMapsUnauthorized() {
     });
   const ok = JSON.parse(ctx.doPost({ parameter: { endpoint: 'install-triggers' }, postData: { contents: JSON.stringify({ adminToken: 'tok-1' }) } })._text);
   check('_httpStatus 200', ok._httpStatus === 200);
-  check('reports seven installed', ok.installed.length === 7);
+  check('reports nine installed', ok.installed.length === 9);
   const bad = JSON.parse(ctx.doPost({ parameter: { endpoint: 'install-triggers' }, postData: { contents: JSON.stringify({ adminToken: 'nope' }) } })._text);
   check('_httpStatus 401', bad._httpStatus === 401 && bad.error === 'Unauthorized');
   check('the 401 lists no triggers', bad.installed === undefined);

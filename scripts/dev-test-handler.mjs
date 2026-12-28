@@ -221,7 +221,7 @@ async function testDryRunNeverCreatesIssue() {
 async function testHubLogCommitsArePassedOver() {
   console.log("the hub's own log commits are passed over, across pages, to the newest real commit");
   const commits = [
-    ...Array.from({ length: 150 }, (_, i) => ({ sha: `log-${i}`, commit: { message: i % 2 ? 'chore: log debug decision (no_findings)' : 'chore: record review_run usage for tenant default' } })),
+    ...Array.from({ length: 150 }, (_, i) => ({ sha: `log-${i}`, commit: { message: ['chore: log debug decision (no_findings)', 'chore: record review_run usage for tenant default', 'chore: record maintainer feedback on filed issues'][i % 3] } })),
     { sha: 'real', commit: { message: 'Real change' } }
   ];
   const octokit = makeFakeOctokit({ commits });

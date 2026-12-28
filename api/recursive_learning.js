@@ -338,7 +338,7 @@ async function runForTenant({ tenantId, tenantSpokes, tenant, octokitFactory, hu
     const lessons = await safeGetTextContent(octokit, spoke.owner, spoke.repo, 'lessons.md');
     const decisionLogText = await safeGetTextContent(octokit, spoke.owner, spoke.repo, 'ai_decision_log.json');
     const recentDecisions = safeParseJsonArray(decisionLogText).slice(-RECENT_DECISIONS_PER_SPOKE);
-    // scripts/collect-issue-feedback.js attaches a `feedback` field (from
+    // gas/weekly_jobs.js attaches a `feedback` field (from
     // issue reactions - a real "this was wrong" signal from the spoke's own
     // maintainer) to matching entries. Summarized here rather than dumped
     // raw, same reasoning as RECENT_DECISIONS_PER_SPOKE's own cap - enough

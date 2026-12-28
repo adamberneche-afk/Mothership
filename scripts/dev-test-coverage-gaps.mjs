@@ -416,7 +416,7 @@ function testThisRepoIsCovered() {
   const config = loadConfig();
   const result = runCoverageGaps({ config });
   check('floor.json actually declares the coverageGaps block', config.testCommandGlobs.length > 0);
-  check(`found this repo's scheduled scripts (${result.results.length})`, result.results.length >= 4);
+  check(`found this repo's scheduled scripts (${result.results.length})`, result.results.length >= 2);
   check(`resolved real coverage edges (${result.testFileCount} test files scanned)`, result.testFileCount > 0);
   check(
     'every scheduled script resolved to a test that `npm test` really runs',

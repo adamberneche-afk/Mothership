@@ -132,10 +132,9 @@ export async function pruneAllSpokes(octokit, options = {}) {
         const tenantId = resolveTenantIdForSpoke(spoke.owner, spoke.repo, spokes);
         const tenant = findTenant(tenantId, tenants);
         // Read-only-adjacent maintenance script - best-effort-with-some-token
-        // is the right behavior here (matches doctor.js/health-report.js/
-        // collect-issue-feedback.js's identical, deliberate fallback),
-        // unlike the hard-skip rule in api/autonomous_agent.js/
-        // api/recursive_learning.js.
+        // is the right behavior here (matches doctor.js's identical,
+        // deliberate fallback), unlike the hard-skip rule in
+        // api/autonomous_agent.js/api/recursive_learning.js.
         const resolved = tenant ? await resolveSecretRef(tenant.githubCredentialRef) : null;
         const token = resolved || process.env.GLOBAL_GITHUB_TOKEN;
         spokeOctokit = octokitFactory(token);

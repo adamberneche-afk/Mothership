@@ -1,9 +1,10 @@
 name: Watchdog
 
 # Closes this project's own founding-incident gap — see scripts/watchdog.js's
-# header comment. Runs after the week's other schedules have had a chance
-# to fire at least once (health-report.yml's own Monday 06:00 UTC run), so
-# a failure from this week is visible without much lag.
+# header comment. Runs after the weekend's weekly schedules (prune-logs,
+# self-reflect), so a failure from this week is visible without much lag.
+# It sees GitHub Actions only: the hub's own weekly jobs
+# (gas/weekly_jobs.js) report a failure through Apps Script.
 on:
   schedule:
     - cron: '0 7 * * 2'  # Weekly, Tuesday 07:00 UTC
