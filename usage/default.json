@@ -9508,6 +9508,54 @@
   },
   {
     "tenantId": "default",
+    "timestamp": "2026-12-29T13:11:12.943Z",
+    "eventType": "review_run",
+    "mode": "debug",
+    "owner": "adamberneche-afk",
+    "repo": "Mothership"
+  },
+  {
+    "tenantId": "default",
+    "timestamp": "2026-12-29T13:11:12.944Z",
+    "eventType": "review_run",
+    "mode": "hunt",
+    "owner": "adamberneche-afk",
+    "repo": "Mothership"
+  },
+  {
+    "tenantId": "default",
+    "timestamp": "2026-12-29T13:11:12.945Z",
+    "eventType": "review_run",
+    "mode": "refactor",
+    "owner": "adamberneche-afk",
+    "repo": "Mothership"
+  },
+  {
+    "tenantId": "default",
+    "timestamp": "2026-12-29T13:11:12.943Z",
+    "eventType": "review_run",
+    "mode": "debug",
+    "owner": "adamberneche-afk",
+    "repo": "kos"
+  },
+  {
+    "tenantId": "default",
+    "timestamp": "2026-12-29T13:11:12.944Z",
+    "eventType": "review_run",
+    "mode": "hunt",
+    "owner": "adamberneche-afk",
+    "repo": "kos"
+  },
+  {
+    "tenantId": "default",
+    "timestamp": "2026-12-29T13:11:12.945Z",
+    "eventType": "review_run",
+    "mode": "refactor",
+    "owner": "adamberneche-afk",
+    "repo": "kos"
+  },
+  {
+    "tenantId": "default",
     "timestamp": "2026-12-29T12:28:47.364Z",
     "eventType": "review_run",
     "mode": "debug",

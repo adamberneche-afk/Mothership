@@ -241,6 +241,11 @@ function testEvaluateReportUnstamped() {
   check('status is unstamped', result.status === 'unstamped');
   check('the job is red', jobFails(result));
   check('the issue names the stamp script', buildDriftIssueBody(result).includes('node scripts/deploy-drift-stamp.js'));
+  const none = evaluateReport({ reportedSha: LIVE, reportedAt: 'now' }, asking(REAL_SHA, ''));
+  check('a marker that cannot be read is unstamped too', none.status === 'unstamped');
+  // The stamp script writes HEAD, which can be later than the change itself.
+  const later = evaluateReport({ reportedSha: LIVE, reportedAt: 'now' }, asking(REAL_SHA, LATER));
+  check('stamping a later commit clears it', later.status === 'behind' && !jobFails(later));
 }
 
 function testReportedAtKeepsOnlyARealTime() {

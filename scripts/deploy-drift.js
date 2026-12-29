@@ -61,8 +61,10 @@ export function committedMarker(cwd = process.cwd()) {
 //
 //   match     what is live holds gas/'s latest merged change
 //   behind    what is live is an earlier commit on main: a push is waiting
-//   unstamped behind, and main's marker doesn't name the latest change, so
-//             the next push would still report the old commit
+//   unstamped behind, and main's marker names a commit without the latest
+//             change, so the next push would still report the old commit. A
+//             later commit is fine: the stamp script writes HEAD, which is
+//             often a merge or one of the hub's own log commits
 //   drift     what is live isn't a commit on main
 export function evaluateReport({ reportedSha, reportedAt }, {
   expectedMarkerFn = expectedDeployMarker, containsFn = commitContains, committedMarkerFn = committedMarker
@@ -84,7 +86,7 @@ export function evaluateReport({ reportedSha, reportedAt }, {
   const status = expected.sha === reportedSha ? 'match'
     : !containsFn(reportedSha, 'HEAD') ? 'drift'
     : containsFn(expected.sha, reportedSha) ? 'match'
-    : committedMarkerFn() !== expected.sha ? 'unstamped' : 'behind';
+    : containsFn(expected.sha, committedMarkerFn()) ? 'behind' : 'unstamped';
   return { status, expected, reportedSha, reportedAt };
 }
 
@@ -107,7 +109,7 @@ export function buildDriftIssueBody({ status, expected, reportedSha, reportedAt 
   }
   if (status === 'unstamped') {
     return [
-      `**gas/** has merged changes, but \`${MARKER_FILE}\` on main doesn't name the latest one, so a push would still report an older commit.`,
+      `**gas/** has merged changes, but \`${MARKER_FILE}\` on main names a commit from before the latest one, so a push would still report an older commit.`,
       '', `- Latest merged change: ${latest}`, live, '',
       'Run `node scripts/deploy-drift-stamp.js`, commit only that file, merge it, then push.',
       '', checked
