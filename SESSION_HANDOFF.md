@@ -104,6 +104,11 @@ Written for whoever (human or a fresh Claude Code session) picks this up next. R
 > - **The Flow steps in README changed** ("Native Workspace Inference", step 2): build the new hub's Flows from there, not from the old hub's.
 > - **Argoloth's own Flow has not been built in Studio yet,** by its handoff, so KOS's are the only ones proven, and only in the school account.
 
+> **Update (2026-12-29, after the Flow work): Drive Mothership, designed and agreed in outline, not built.** The owner wants something like an IDE that lives inside the school's Google domain. [`DRIVE_MOTHERSHIP_DESIGN.md`](./DRIVE_MOTHERSHIP_DESIGN.md) has the design (item 47).
+> - **It is a second hub with its own repo.** This one, the reviewer, stays separate, and its move (item 41) is not changed.
+> - **What people make with it is content in Drive that it runs, not separate Apps Script projects,** because nothing in that domain can install code in another project.
+> - **Next:** the owner creates the `drive-mothership` repo and picks the account; then step 0, three checks in that account, before anything else is built.
+
 ---
 
 ## Start here: manual steps only the repo owner can do
@@ -299,6 +304,7 @@ The whole arc in one place — three banners and an open-items footnote above te
 | 44 | Findings from the sweeps of 11-23 to 12-28 | KOS, Mothership | Open, not re-checked here except the ones items 18 and 22 to 26 close. The list is on the 12-28 sweep page, kept out of this public file until fixed. None is rated Critical or High. |
 | 45 | Tools that still assume spokes call the hub | Mothership | Open. `scripts/doctor.js` reports a failure for each spoke with no `call-hub.yml`, which is now the correct state, and `setup_spoke.py` still writes one and calls the `spokes.json` entry optional. |
 | 46 | `self-reflect.yml` and `recursive-learning.yml` | Mothership | **Code done 2026-12-29, not live.** Both failed on every run, because `APPS_SCRIPT_URL` was never set. `self-reflect.yml` repeated the poller's Sunday review of this repo and is deleted. The learning loop now starts from a hub timer, `runMonthlyLearning` (the 1st, 04:00), and its workflow is deleted too. It works once the hub is deployed and the `LearningQueue` Flow is built (item 30). The prompt also carried every `lessons.md` whole, more than a Sheet cell holds, so no run could have queued it; long files now keep their newest entries. The `?endpoint=recursive_learning` endpoint stays, with its token check, but nothing calls it now. |
+| 47 | Drive Mothership: a workbench inside the school domain | A new repo, `drive-mothership` (owner creates it) | Open, designed 2026-12-29: [`DRIVE_MOTHERSHIP_DESIGN.md`](./DRIVE_MOTHERSHIP_DESIGN.md). Waits on the owner's steps at its end. Step 0 there can change the design, so nothing else is built first. |
 
 **Correction, same day:** the first write-up of this in [The Pivot Ledger](https://claude.ai/code/artifact/324d94db-64b1-4e3d-904f-16de245a2f79) led with a documentation-mechanics framing — four fixing commits each cited the exact tracked item they closed, and none of those citations turned into a tracker edit. True, but the repo owner correctly called out that it missed the actual cause: **nobody ran a Mothership-side check on KOS at all for the 19 days between this handoff's 2026-09-21 update and today**, full stop, during which KOS took on ~98 more PRs. On-demand-only auditing (no schedule, by design — see "watch the watchers" in that ledger) means the account's audit function only runs when someone remembers to ask; three weeks of nobody asking is why four already-real fixes sat untracked, not a citation-propagation bug. **The real open item this surfaced**: that ~98-PR window has had no fresh-findings pass the way the prior ~100-commit gap got KOS Audit Docket II. Today's work closed the books on four previously-known items — it did not audit the window that produced them. That's unstarted, not done.
 
