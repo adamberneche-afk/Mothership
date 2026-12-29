@@ -1,6 +1,7 @@
-// Watches the two Workspace Flows on a timer and emails the owner once when
-// one stops answering. Nothing else would say so: a stopped Flow leaves no
-// failed run here, and rows simply wait in the queue.
+// Watches the two queues on a timer and emails the owner once when one stops
+// being answered, by its Workspace Flow or by the hub (queue_answerer.js).
+// Nothing else would say so: a stopped Flow leaves no failed run here, and
+// rows simply wait in the queue.
 //
 // Trigger: checkFlowsAnswering, every hour (installFlowMonitorTrigger, or a
 // deploy's install-triggers call). It reads the two queue tabs and one
@@ -35,6 +36,28 @@ function readFlowMonitorState_(props) {
   } catch (e) {
     return {};
   }
+}
+
+// The same alert when the hub answers the queue itself (queue_answerer.js).
+function hubAlertBody_(tab, report, config) {
+  const last = readAnswererStatus_(config.scriptProperties)[tab];
+  return [
+    `The hub is not getting its ${tab} rows answered by the AI model.`,
+    '',
+    describeLiveness_(report, true, true),
+    last && last.lastError ? `Last error (${last.at}): ${last.lastError}` : 'No attempt has recorded an error, so the harvest trigger may not be running.',
+    '',
+    'What to check:',
+    '1. In the hub\'s Apps Script editor, run runQueueAnswererCheckNow. It makes one small call and says what is wrong.',
+    '2. An invalid key, a wrong model or a spending limit is fixed on the settings page or in the AI account. Waiting rows are then picked up by themselves.',
+    '3. If that check passes, look for failed runHarvestReviewResults or runHarvestLearningResults runs under Executions.',
+    '',
+    `Queue: https://docs.google.com/spreadsheets/d/${config.queueSheetId}/edit`,
+    '',
+    'This is sent once per outage. The next one comes only if answers resume and then stop again.',
+    '',
+    'Mothership hub (automated)'
+  ].join('\n');
 }
 
 function flowAlertBody_(tab, report, queueSheetId) {
@@ -77,7 +100,8 @@ function checkFlows_({ config, props, sendEmail, now }) {
       } else if (state[tab]) {
         outcome[tab] = 'already-alerted';
       } else {
-        sendEmail(`Mothership: the ${tab} Flow is not answering`, flowAlertBody_(tab, report, config.queueSheetId));
+        if (config.hubAnswersQueue) sendEmail(`Mothership: ${tab} rows are not being answered`, hubAlertBody_(tab, report, config));
+        else sendEmail(`Mothership: the ${tab} Flow is not answering`, flowAlertBody_(tab, report, config.queueSheetId));
         state[tab] = (now || new Date()).toISOString();
         props.setProperty(FLOW_MONITOR_STATE_KEY, JSON.stringify(state));
         outcome[tab] = 'alerted';

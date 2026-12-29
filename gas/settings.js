@@ -19,10 +19,10 @@
 // anything else) can never end up in a saveSettings() payload even if a
 // caller tries to smuggle it in.
 const SETTINGS_KEYS = [
-  // No longer required for the review/proposal pipeline itself - see
-  // review_queue.js's header comment. Kept settable here only for a
-  // possible future direct-call fallback mode; QUEUE_SHEET_ID below is
-  // what the actual deployed pipeline reads.
+  // "true": the hub answers its own queue with the model the next three
+  // name (queue_answerer.js). Otherwise a Workspace Flow answers it and
+  // the three are unused.
+  'HUB_ANSWERS_QUEUE',
   'AI_API_KEY',
   'AI_MODEL',
   'AI_BASE_URL',
@@ -47,7 +47,7 @@ const SETTINGS_KEYS = [
 ];
 
 // true/false settings, rendered as a dropdown, with what unset means.
-const SETTINGS_BOOLEAN_DEFAULTS = { DRY_RUN_MODE: 'true', SPOKE_POLL_PAUSED: 'false' };
+const SETTINGS_BOOLEAN_DEFAULTS = { DRY_RUN_MODE: 'true', SPOKE_POLL_PAUSED: 'false', HUB_ANSWERS_QUEUE: 'false' };
 
 // Shown masked, never in full, and never pre-filled into an editable value -
 // the input starts blank with the masked value as a placeholder, so leaving
@@ -138,18 +138,17 @@ function checkGithubToken_(token) {
 function checkAiKey_(baseUrl, apiKey) {
   if (!apiKey) return { ok: false, detail: 'not configured' };
   if (!baseUrl) return { ok: false, detail: 'AI_BASE_URL not configured' };
-  // Same URL-join convention as the real AI call in autonomous_agent.js
-  // (`${config.aiBaseUrl}/chat/completions`) - plain concatenation, no
-  // trailing-slash normalization. Listing models is the standard
-  // OpenAI-compatible way to validate a key without spending completion
-  // tokens.
-  const res = UrlFetchApp.fetch(baseUrl + '/models', {
+  // Listing models is the standard OpenAI-compatible way to validate a key
+  // without spending completion tokens. Same URL join as the real call
+  // (queue_answerer.js).
+  const res = UrlFetchApp.fetch(aiUrl_(baseUrl, '/models'), {
     headers: { Authorization: 'Bearer ' + apiKey },
     muteHttpExceptions: true
   });
   const code = res.getResponseCode();
   if (code === 200) return { ok: true, detail: 'valid' };
-  if (code === 401 || code === 403) return { ok: false, detail: 'invalid or unauthorized (' + code + ')' };
+  // Gemini reports a bad key as a 400, not a 401.
+  if (code === 401 || code === 403 || (code === 400 && /api key/i.test(res.getContentText()))) return { ok: false, detail: 'invalid or unauthorized (' + code + ')' };
   return { ok: false, detail: 'unexpected response (' + code + ')' };
 }
 

@@ -38,6 +38,7 @@ export const GAS_PROJECT_FILES = [
   'gas/flow_monitor.js',
   'gas/github.js',
   'gas/owner_guard.js',
+  'gas/queue_answerer.js',
   'gas/recursive_learning.js',
   'gas/review_queue.js',
   'gas/settings.js',

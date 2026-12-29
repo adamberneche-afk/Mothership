@@ -356,7 +356,7 @@ function testInstallTriggersCreatesBothOnAFreshProject() {
   const names = ctx.ScriptApp._created.map((c) => c.handlerName);
   check('runHarvestReviewResults was installed', names.includes('runHarvestReviewResults'));
   check('runHarvestLearningResults was installed', names.includes('runHarvestLearningResults'));
-  check('review trigger runs every 5 minutes', ctx.ScriptApp._created.find((c) => c.handlerName === 'runHarvestReviewResults')?.everyMinutes === 5);
+  check('review trigger runs every 30 minutes', ctx.ScriptApp._created.find((c) => c.handlerName === 'runHarvestReviewResults')?.everyMinutes === 30);
   check('learning trigger runs every 30 minutes', ctx.ScriptApp._created.find((c) => c.handlerName === 'runHarvestLearningResults')?.everyMinutes === 30);
 }
 

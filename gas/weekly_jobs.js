@@ -278,7 +278,7 @@ function runWeeklyJob_(name, job, deps) {
 }
 
 // The user lock, which harvesting also takes: harvest is the other writer
-// of the decision logs, and a harvest skipped here runs again in 5 minutes.
+// of the decision logs, and a harvest skipped here runs again in 30 minutes.
 // Not the script lock, which would make a poll skip for 6 hours. A busy
 // lock is an error, because the next run is a week away.
 function runWeeklyJobLocked_(name, job) {

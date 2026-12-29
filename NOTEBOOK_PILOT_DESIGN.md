@@ -1,6 +1,6 @@
 # Design: the hub's new home, and a notebook that keeps itself current
 
-**Status: proposed 2026-12-24. Nothing here is built.** The code, the deployed hub and every spoke are as they were.
+**Status: proposed 2026-12-24. Step 2 of the order of work is built (2026-12-29, `gas/queue_answerer.js`), not deployed.** The hub has not moved, and the notebook is not built.
 
 The owner asked for two things:
 
@@ -40,8 +40,9 @@ It may also have to go. Search results disagree on whether a personal account ca
 - The prompt, the queue, the validation, dry-run and the rate cap all stay as they are.
 - One new step replaces the Flow: take a `READY` row, send its prompt to the model, write the answer into `GeminiFullOutput`, and mark it `EVALUATED`. The existing harvest does the rest.
 - The settings already exist (`AI_API_KEY`, `AI_BASE_URL`, `AI_MODEL`), and `api/autonomous_agent.js` already makes this kind of call.
-- A failed call leaves the row `READY`, counts the attempt, and gives up loudly after three. It never becomes "no findings".
-- The harvest runs every 5 minutes today because a Flow answers whenever it likes. With the hub answering, one job every 30 minutes does both. That matters: a consumer account is reported to get about 90 minutes of trigger time a day, against 6 hours for a managed one.
+- **As built,** it needs its own switch, `HUB_ANSWERS_QUEUE`, so a leftover key can't make the hub and a Flow answer the same row.
+- A row whose answer is unusable is retried and given up on loudly after three attempts. A bad key, a rate limit or an outage is not the row's fault, so it only waits. Neither ever becomes "no findings".
+- The harvest ran every 5 minutes because a Flow answers whenever it likes. Now one job every 30 minutes answers and harvests. That matters: a consumer account is reported to get about 90 minutes of trigger time a day, against 6 hours for a managed one.
 
 **The key should be on a paid plan before Argoloth is reviewed.** Google's pricing page lists free-tier content as used to improve its products, and paid content as not. Mothership, KOS and TSO are public; Argoloth is private.
 
@@ -64,8 +65,9 @@ The last row is a rule, not a convenience: the new account never gets access to 
 2. Choose the account. A personal Google account is enough for everything in this design.
 3. Create a fine-grained GitHub token limited to the hub's repos: Contents, Issues and Pull requests, read and write.
 4. Create the Apps Script project, push `gas/`, deploy the web app, and set the three new secrets.
-5. Run the hub's checks: `runReviewQueueCanaryNow`, `pollSpokesDebug`, `showSpokePollStatus`, `runReportDeployVersionNow`. The last one, on a match, closes issue #78.
-6. In the old account, delete the old hub's triggers and archive its deployment.
+5. Set `AI_API_KEY`, `AI_MODEL` and `AI_BASE_URL`, run `runQueueAnswererCheckNow`, and once it answers set `HUB_ANSWERS_QUEUE` to `true`.
+6. Run the hub's checks: `runReviewQueueCanaryNow`, `pollSpokesDebug`, `showSpokePollStatus`, `runReportDeployVersionNow`. The last one, on a match, closes issue #78.
+7. In the old account, delete the old hub's triggers and archive its deployment.
 
 This replaces "Start here" step 1 in the handoff. **Deploying the old hub once more buys nothing** if it is about to be retired.
 
@@ -97,7 +99,7 @@ A status Doc is one of the notebook's sources, so you can ask the notebook itsel
 
 ### Keeping the words true
 
-Publishing proves the notebook matches the repo. It can't prove the repo is right. Mothership shows why: README.md still says no Flow has been built, while the handoff says the Flow is answering. A notebook would quote either one.
+Publishing proves the notebook matches the repo. It can't prove the repo is right. Mothership shows why: on 2026-12-24 README.md still said no Flow had been built, while the handoff said the Flow was answering. A notebook would quote either one.
 
 - **The guide holds what rarely changes:** what the repo is for, how its parts fit, and which source to trust. No counts, dates or status; those stay in the files that own them.
 - **The guide states who wins:** the code beats the docs, and a newer dated note beats an older one.
@@ -138,7 +140,7 @@ The hub never shares a Doc or a notebook. Sharing stays the owner's choice, by h
 |---|---|---|
 | 0. Check that a notebook follows a rewritten Doc | Owner | A notebook in the new account answers from new text with no manual sync |
 | 1. Revoke the old token | Owner | GitHub no longer lists it |
-| 2. Let the hub answer its own queue (one PR) | Claude Code | Tests cover a good answer, a failed call, and a row that gives up |
+| 2. Let the hub answer its own queue (one PR). Built 2026-12-29 | Claude Code | Tests cover a good answer, a failed call, and a row that gives up |
 | 3. Move the hub | Owner | The checks in "Owner steps" pass and issue #78 closes |
 | 4. Test the narrow Drive permission in the new hub | Both | It creates, finds, rewrites and reads back one Doc, and the hub's other jobs still run |
 | 5. The publisher, Mothership only (one PR) | Claude Code | See below |
