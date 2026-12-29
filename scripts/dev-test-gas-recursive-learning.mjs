@@ -13,7 +13,7 @@
 import { loadGasGlobals } from './gas-test-harness.mjs';
 import { makeFakeSheet } from './gas-sheet-fakes.mjs';
 
-const { runRecursiveLearning_, finalizeLearningResult_ } = loadGasGlobals('constants.js', 'github.js', 'review_queue.js', 'recursive_learning.js');
+const { runRecursiveLearning_, finalizeLearningResult_ } = loadGasGlobals('constants.js', 'github.js', 'review_queue.js', 'autonomous_agent.js', 'recursive_learning.js');
 
 let failures = 0;
 
@@ -177,6 +177,31 @@ function testPromptSaysNoneWhenNoNegativeFeedbackExists() {
 
 // --- Finalize half: finalizeLearningResult_() does everything the old ------
 // --- inline AI-response handling used to do, given a harvested answer ------
+
+function testLongLessonsAreTrimmedToFitOneCell() {
+  console.log('a queued prompt fits one Sheet cell: long lessons keep their newest entries, short ones stay whole');
+  const spokes = ['long', 'longer', 'short'].map((repo) => ({ owner: 'o', repo, status: 'active', shareLearnings: true }));
+  const entries = (name, n) => Array.from({ length: n }, (_, i) => `- ${name} entry ${i} ${'x'.repeat(80)}`).join('\n');
+  const run = (extra = {}) => {
+    const github = makeFakeGithub({ spokesRegistry: spokes, perSpokeFiles: {
+      'o/long:lessons.md': entries('long', 700), 'o/longer:lessons.md': entries('longer', 1200), 'o/short:lessons.md': '- the short lesson', ...extra
+    } });
+    const sheet = makeFakeSheet();
+    runRecursiveLearning_({}, { ...BASE_DEPS, githubFactory: makeFakeGithubFactory(github), hubGithub: github, learningQueueSheet: sheet, dryRunOverride: true, hubOwner: 'hub-owner', hubRepo: 'hub-repo' });
+    return queuedLearningRows(sheet);
+  };
+  const rows = run();
+  check('the tenant and the shared prompt are both queued', rows.length === 2);
+  for (const { kind, promptText } of rows) {
+    check(`${kind}: fits, and uses the room`, promptText.length <= 49000 && promptText.length > 48000);
+    check(`${kind}: the newest entries are kept`, promptText.includes('- long entry 699 ') && promptText.includes('- longer entry 1199 '));
+    check(`${kind}: the oldest are left out, and it says so`, !promptText.includes('- long entry 0 ') && promptText.split('[... older entries left out ...]').length === 3);
+    check(`${kind}: the short file and the instructions are whole`, promptText.includes('- the short lesson') && promptText.includes('"north_star_patch": string'));
+  }
+  let message = '';
+  try { run({ 'hub-owner/hub-repo:universal_lessons.md': 'y'.repeat(60000) }); } catch (e) { message = e.message; }
+  check('standards too long for a cell are an error, not a cut prompt', /over the 49000 a queue row can hold/.test(message));
+}
 
 function testFinalizeNoProposalSkips() {
   console.log('finalizeLearningResult_: AI reporting no cross-spoke pattern skips without opening anything');
@@ -590,6 +615,7 @@ function main() {
   testQueuesOneRowPerTenant();
   testPromptIncludesNegativeMaintainerFeedbackSummary();
   testPromptSaysNoneWhenNoNegativeFeedbackExists();
+  testLongLessonsAreTrimmedToFitOneCell();
   testFinalizeNoProposalSkips();
   testFinalizeDryRunNeverOpensAPR();
   testFinalizeLiveOpensExactlyOnePR();
