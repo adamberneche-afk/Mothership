@@ -22,7 +22,7 @@ Spokes                       what people make with it, inside the domain
 |---|---|---|
 | GitHub Mothership | The standards, the shared code and the lessons from every spoke | Anything from inside the domain that isn't in a packet |
 | The `drive-mothership` repo | Drive Mothership's code and tests, and the released templates | Drive IDs, script IDs, names, secrets |
-| Drive Mothership | Every spoke's files, who may open each one, the AI queue, the only GitHub token | Student data (first version) |
+| Drive Mothership | Every spoke's files, who may open each one, the guardrails, the AI queue, the only GitHub token | Student data (first version), or any way to open KOS's files |
 | A spoke | One page, its settings and its data | Any code that runs on Google's servers, any secret, any access to another spoke |
 
 "Hub" alone now has two meanings, so this document says **the reviewer** for the hub that exists today (`gas/`), which reviews commits.
@@ -52,7 +52,7 @@ Changing a spoke means changing a file. It is live the next time the page is ope
 
 ## How people use it
 
-One web app, which runs as the account that owns it and is open to the domain only.
+One web app, which runs as the account that owns it. **Until the district agrees, only the owner can open it** (the manifest says `MYSELF`). After that it is open to the domain and never beyond it (`DOMAIN`).
 
 - **The workbench** lists your spokes: new from a template, edit, ask for a change, compare, accept, go back, share.
 - **A spoke's own address** opens just that spoke.
@@ -61,11 +61,11 @@ Google tells a web app who is signed in only when the visitor and the owner are 
 
 | Role | Can |
 |---|---|
-| Owner | Everything, including settings and what goes to GitHub |
-| Maker | Make spokes, and change and share their own |
+| Owner | Everything, including approving a share, the pause switches and what goes to GitHub |
+| Maker | Make spokes, change their own, and ask for one to be shared |
 | Viewer | Open the spokes shared with them |
 
-A spoke is private to its maker until it is shared with named people. The files stay with the owner's account, and nobody else is given access to them in Drive: everything goes through the web app. KOS's dashboards work this way.
+A spoke is private to its maker until the owner approves sharing it with named people. The files stay with the owner's account, and nobody else is given access to them in Drive: everything goes through the web app. KOS's dashboards work this way.
 
 ## Keeping a spoke in its box
 
@@ -79,17 +79,58 @@ A spoke's page is written by a person or an AI, and it runs in the browser of so
 
 **Tested 2026-12-29 in Chromium, not yet in Apps Script.** With no rules, a page in the frame reached an outside server. With 1 and 2, images, requests, forms and new windows were blocked, but the page could still send itself elsewhere. With 3 added, nothing got out.
 
+## Living in the same account as KOS
+
+**Decided 2026-12-29: Drive Mothership is deployed in the account that runs KOS,** because the owner has no other. The question goes to the meeting with district IT. A script normally gets everything its owner can open, and this owner can open student work. So Drive Mothership is built to be unable to:
+
+| Limit | How |
+|---|---|
+| It can open only files it made itself | Its manifest asks for Google's `drive.file` permission, never `drive`, `spreadsheets` or `documents`. `DriveApp` and `SpreadsheetApp` need those wider ones, so it uses the Drive and Sheets advanced services |
+| It can call only GitHub | The manifest's `urlFetchWhitelist` holds one address, `https://api.github.com/`. Google then blocks every other one, KOS's web apps included |
+| It can't read or send the owner's mail | No Gmail permission. Notices go by `script.send_mail`, to the owner only |
+| Its Flow touches one Sheet | The Flow reads a queue row, asks Gemini and writes the answer. It gets no other step |
+| It can't use up KOS's Flow runs | A daily limit on requests, set low. KOS's classes come first |
+
+A CI check fails if the manifest gains a permission or an address, so widening either is a decision someone makes in a pull request.
+
+**The first two come from Google's documentation and are not proven here.** Step 0 tests them by trying to open a file Drive Mothership didn't make: a blank one, not a KOS file. If `drive.file` turns out not to be enough, the build stops until the district answers. It does not fall back to the wider permission.
+
+## Guardrails
+
+**They live in Drive Mothership, not in the spokes.** Whatever a spoke saves, loads or asks passes through it, so no maker, template or AI edit can leave one out or switch one off. A check that can't run counts as a refusal. **All of them work before any spoke is shared.**
+
+| Guardrail | What it does | Learned from KOS |
+|---|---|---|
+| **Private data** | Refuses to save, or put in an AI request, an email address, a phone number or a number of six or more digits, and says why | [The name filter](https://github.com/adamberneche-afk/kos/blob/main/cas-ccps/scripts/40b_NameFilter.js) and [the student-data scan](https://github.com/adamberneche-afk/kos/blob/main/tools/student-data-scan/README.md) |
+| **AI sees little** | The Flow gets the page and the request, never a spoke's saved data | [The data map](https://github.com/adamberneche-afk/kos/blob/main/cas-ccps/docs/FERPA_DATA_MAP.md) |
+| **Safe text** | Text that starts like a formula is stored as text. Text shown in the workbench is escaped | [The shared helpers](https://github.com/adamberneche-afk/kos/blob/main/cas-ccps/scripts/00_SharedConfig.js) |
+| **Scan before live** | Every new version, from a person or the AI, is checked for private data, Drive links, keys, outside addresses and size | [The release check](https://github.com/adamberneche-afk/kos/blob/main/tools/release-check/README.md) |
+| **Approval to share** | The owner sees the page and what it saves before anyone else can open it. A later change to the page needs approval again | The teacher's release of held feedback |
+| **Banner** | Drive Mothership's own line above every spoke, outside its frame: who made it, and never to type a password or a student's information | New here: the frame can't stop a page from asking |
+| **Limits** | A cap on the size and number of saves for each spoke | New here |
+| **Pause** | One switch each for a spoke, all spokes and all AI. Nothing waiting is lost | [The pause switches](https://github.com/adamberneche-afk/kos/blob/main/cas-ccps/scripts/00k_FlowPause.js) |
+| **Change log** | Who changed, shared, approved or paused what, and when. Never the content | KOS's log of setting changes |
+| **Report** | Weekly counts of what each guardrail refused, on a page that can be shown to the district | [The guardrails report](https://github.com/adamberneche-afk/kos/blob/main/cas-ccps/scripts/93d_GuardrailsReport.js) |
+
+**What they can't do.** Nothing here recognises a name: KOS can because it has the class rosters, and Drive Mothership can't open them. So the rule "no student data" rests on the banner, the owner's approval and the maker as well as on code, and **a spoke meant for student data is not allowed** until names can be handled. The scan is a second lock; the box is the first.
+
+### Keeping them true
+
+- **Hostile spokes.** A set of test pages, each trying to get past one guardrail: call a function of Drive Mothership, send data out five ways, name another spoke, save an address, save a formula, flood the saves, act while paused. CI runs them all in a real browser, and one that succeeds fails the build. One of them is also opened in the school account after each push, because Google's pages are not quite CI's.
+- **KOS's code checks,** from its `gas-lint`: a caller check in every public function, the outside addresses a file may call, and permissions that match what the code uses. Its release check comes too, for Drive IDs, keys and student data in the repo.
+- **A list of the guardrails,** each with its test and the KOS file it came from, with that file's fingerprint. A guardrail without a test fails CI. A weekly check says when KOS has changed one, so a later KOS fix is looked at here and not missed.
+
 ## Asking for a change
 
 The queue, the Flow test and the repeat asks are the ones in `gas/review_queue.js`.
 
-1. The maker says what to change. Drive Mothership puts the request, the page and the rules in a queue row.
+1. The maker says what to change. Drive Mothership checks it for private data, then puts the request, the page and the rules in a queue row.
 2. The Flow answers with a list of edits, each one "find this text, put this instead", and the row's id.
-3. Drive Mothership checks the answer: right id, each piece of text found exactly once, page still within its limit, and unchanged since the request. A bad answer is asked for again, not shown.
+3. Drive Mothership checks the answer: right id, each piece of text found exactly once, page still within its limit, unchanged since the request, and clean in the scan. A bad answer is asked for again, not shown.
 4. The maker sees what would change and tries the new page in the same box, with its saving turned off.
 5. Only **Accept** changes the spoke. The old page goes to Versions first.
 
-It is not instant. An answer takes as long as the Flow takes, so the workbench shows what is waiting and doesn't need to stay open. Runs are limited per account, and KOS's Flows run in the same domain: if both use one account, they share the limit.
+It is not instant. An answer takes as long as the Flow takes, so the workbench shows what is waiting and doesn't need to stay open. Runs are limited per account, and KOS's Flows share this one, which is why requests have a daily limit.
 
 ## Drive Mothership and GitHub Mothership
 
@@ -110,7 +151,7 @@ A packet is a short message with a fixed list of fields. Anything not on the lis
 | Kind | Carries | When |
 |---|---|---|
 | Version | Which release is running | Daily |
-| Usage | How many spokes, opens, requests, and answers accepted or refused, by template | Weekly |
+| Usage | How many spokes, opens, requests, and answers accepted or refused, by template, and how often each guardrail refused something | Weekly |
 | Error | An error code, the template and version, how many times | Daily, if any |
 | Lesson | A sentence or two | Only after the owner reads it and presses **Send** |
 
@@ -129,7 +170,7 @@ One fine-grained token, for the `drive-mothership` repo only: **Contents read, I
 | From | What |
 |---|---|
 | `gas/` here | The GitHub client, the caller checks, the queue with its Flow test and monitor, the version report |
-| KOS | Copy, file and share from one account; settings written into the copy; the nightly library; one sign-in check per public function |
+| KOS | Copy, file and share from one account; settings written into the copy; the nightly library; the guardrails above and the checks that hold them |
 | Mothership's floor | The same checks as every other spoke |
 
 The files from `gas/` stay canonical here and are copied by a script that fails CI when a copy differs, like the floor files. Two hand-kept copies would drift.
@@ -140,33 +181,42 @@ The files from `gas/` stay canonical here and are copied by a script that fails 
 
 | Step | Done when |
 |---|---|
-| 0. **Prove the three unknowns** with throwaway code | In the school account: the box holds in a real Apps Script page; a file is read from GitHub; a packet is written to it |
-| 1. The repo, with the floor checks | `npm run check` passes and CI is green |
-| 2. Make and open a spoke | A new spoke opens from its own address, saves, and loads what it saved |
+| 0. **Prove the five unknowns** with throwaway code | In the school account: the box holds in a real Apps Script page; a Sheet it made can be read and written with `drive.file`, and a file it didn't make can't be opened; a call to any address but GitHub is blocked; a file is read from GitHub; a packet is written to it |
+| 1. The repo, with the floor checks and KOS's code checks | `npm run check` passes, CI is green, and a wider permission turns it red |
+| 2. Make and open a spoke | A new spoke opens from its own address, saves, and loads what it saved. An address, a long number and a formula are each handled as the guardrails say |
 | 3. Versions | A bad edit is undone in one click |
 | 4. Ask for a change | A request comes back as edits and is accepted; an answer with the wrong id is refused |
 | 5. Library in | A new template version appears without a push; a damaged one is refused and the last good copy stays |
-| 6. Packets out | One of each kind arrives, and a test proves that a name, address or ID in any field is refused |
+| 6. Packets out | One of each kind arrives, and a test proves that an address, an ID or a field not on the list is refused |
+| 7. The rest of the guardrails | Each has a test, every hostile spoke fails, and all three pause switches stop what they say they stop |
 
 Step 0 comes first because a failure there changes the design. If the box doesn't hold in Apps Script, spokes can't be free-form pages and become filled-in templates instead. If GitHub can't be reached, releases and packets travel as files on the laptop that does the push.
 
+Guardrails are built with the step they protect: private data, safe text, the banner and limits with 2, the scan with 3 and 4. Step 7 finishes the set.
+
 **After that, not before:** makers other than the owner, viewers, more than one page per spoke, spokes that write Docs or send mail.
 
-## Before anyone else uses it
+## For the meeting with district IT
 
-- **The district's approval.** Other teachers or students using a tool that one account runs is the district's decision.
-- **Student data.** The first version holds none. Allowing it needs the kind of field-by-field record KOS keeps, and rules for who sees what and for how long.
+Until these are answered, the owner is the only user and no spoke holds student data.
+
+1. **The account.** Can Drive Mothership have its own, with no student files in it? If not, are the limits under "Living in the same account as KOS" enough?
+2. **The AI.** Does the approval of Gemini for staff cover Workspace Studio, which runs the Flow? KOS has the same question in a draft that has not been sent.
+3. **The people.** May other teachers use it? May students open a spoke?
+4. **GitHub.** May a script in the domain read templates from GitHub, and send it counts and short notes the owner has read?
+5. **Oversight.** Who should get the guardrails report, and who besides the owner may pause it?
+
+Student data would also need KOS's kind of field-by-field record, a rule for how long it is kept, and a way to handle names.
 
 ## Owner steps, in order
 
 1. Create an empty repo named `drive-mothership`, and give Claude's GitHub App access to it.
-2. Say which school account owns Drive Mothership. The one that runs KOS works, but shares its Flow limit.
-3. Run the three step 0 checks in that account. They will come as one file to paste, each with the line it should print.
+2. Run the five step 0 checks in the KOS account. They will come as one file to paste, each with the line it should print.
 
 ## Decisions still open
 
 | Question | Suggested |
 |---|---|
 | Is the `drive-mothership` repo public or private? | Private. The packet rules already keep personal data out; private is a second lock. It costs CI minutes, which are free only on public repos |
-| Who is the first person besides the owner to use it? | Decide after step 6 |
+| Who is the first person besides the owner to use it? | Decide after step 7 and the district's answer |
 | What is the first template? | Something the owner would use that week, with no student data |

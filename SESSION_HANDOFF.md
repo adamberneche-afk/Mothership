@@ -107,7 +107,9 @@ Written for whoever (human or a fresh Claude Code session) picks this up next. R
 > **Update (2026-12-29, after the Flow work): Drive Mothership, designed and agreed in outline, not built.** The owner wants something like an IDE that lives inside the school's Google domain. [`DRIVE_MOTHERSHIP_DESIGN.md`](./DRIVE_MOTHERSHIP_DESIGN.md) has the design (item 47).
 > - **It is a second hub with its own repo.** This one, the reviewer, stays separate, and its move (item 41) is not changed.
 > - **What people make with it is content in Drive that it runs, not separate Apps Script projects,** because nothing in that domain can install code in another project.
-> - **Next:** the owner creates the `drive-mothership` repo and picks the account; then step 0, three checks in that account, before anything else is built.
+> - **Next:** the owner creates the `drive-mothership` repo; then step 0, five checks, before anything else is built.
+> - **It is deployed in the same account as KOS for now** (the owner's decision; they have no other). So it asks Google only for files it made itself and may call only GitHub. If step 0 shows that doesn't hold, stop: don't widen the permission.
+> - **Its guardrails come from KOS and are required before any spoke is shared.** No spoke may hold student data. The account, Workspace Studio and other users go to the owner's meeting with district IT; the questions are in the design.
 
 ---
 
