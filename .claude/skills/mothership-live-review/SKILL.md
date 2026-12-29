@@ -9,10 +9,10 @@ description: On-demand replacement for the AI-backend call in api/autonomous_age
 
 `api/autonomous_agent.js`'s `processRequest` is fully built and tested (dry-run
 default, decision-log dedup, rate cap, response validation, per-tenant quota,
-usage-metering hooks) but has never once run for real end-to-end - it needs a
-deployed backend (Vercel or Apps Script, neither ever actually deployed) *and*
-a working `AI_API_KEY`/`AI_BASE_URL` (never configured). Both are long-standing,
-disclosed blockers, not something a repo change fixes.
+usage-metering hooks) but needs a deployed backend and something to answer its
+prompts. The Apps Script hub has run since 2026-11-01, but reviews only each
+repo's newest commit, and any hub pushed before 2026-12-29 loses its findings
+(see `SESSION_HANDOFF.md`). The Vercel path was never deployed.
 
 This skill sidesteps both by having the invoking Claude session *be* the AI
 step, directly, right now - reusing every other rail `processRequest` already
@@ -93,13 +93,9 @@ same as any other outward-facing, semi-reversible action.
    `no_diff_skip` decision and stop** - never invent something to review.
 
 6. **Fetch local spoke context** - `lessons.md` and `NORTH_STAR.md` from the
-   spoke's root, in the same all-or-nothing shape the real code uses: if
-   *either* fetch fails, the whole `localContext` becomes
-   `"No local context found."`, even if the other one succeeded. This is a
-   real, confirmed-live quirk (e.g. a spoke whose `NORTH_STAR.md` has moved
-   off-root loses its otherwise-valid `lessons.md` too) - replicate it
-   faithfully rather than silently being smarter than the deployed code;
-   note it as a finding if it fires, don't patch around it mid-review.
+   spoke's root. Each is read on its own: if one is missing, say "(none found)"
+   for it and keep the other. Only if both are missing is the whole
+   `localContext` `"No local context found."`.
 
 7. **Fetch hub-level context** - `universal_lessons.md`, `north_star_framework.md`,
    `hub_lessons.md` from this repo's own working tree (real files, not a
