@@ -1,6 +1,6 @@
 # Design: Drive Mothership, a workbench inside the school domain
 
-**Status: agreed in outline 2026-12-29. Nothing is built.** The owner agreed the four levels and asked for this document before any code.
+**Status, 2026-12-29: agreed in outline. The repo, the step 0 checks and the deploy tool are written; nothing has run in Google yet.** The owner agreed the four levels and asked for this document before any code.
 
 The owner wants something that works like an IDE but lives entirely in the school's Google domain: make a small app, change it with AI help, and let people use it. No one opens GitHub, because the school network blocks it, and no laptop sits in the middle.
 
@@ -141,7 +141,7 @@ It is not instant. An answer takes as long as the Flow takes, so the workbench s
 Drive Mothership reads one release file from its repo. It lists each template and standard with a version and a fingerprint, and replies to packets ("fixed in release 4"). Drive Mothership checks every file against its fingerprint and uses all of them or none, keeping the last good copy. KOS's central library works this way.
 
 - **Templates and standards install themselves.** They are content.
-- **Drive Mothership's own code does not.** The workbench says that a newer version is out, and the owner pushes it from a laptop with Node and `clasp`, as KOS does. This is the only step that needs a laptop.
+- **Drive Mothership's own code does not.** The workbench says that a newer version is out, and the owner pushes it from a laptop ("Deploying it", below). This is the only step that needs one.
 - An existing spoke is never changed by a new template. Its maker is offered the update.
 
 ### Going out: packets
@@ -165,12 +165,30 @@ From there it is GitHub to GitHub. A lesson worth keeping is added to that repo'
 
 One fine-grained token, for the `drive-mothership` repo only: **Contents read, Issues read and write.** It can't change code. That matters because the code in that repo is what gets pushed into the school, so a token lost from the school side must not be a way to change it.
 
+## Deploying it
+
+KOS's pipeline, in one file of its own in the `drive-mothership` repo. The owner downloads the repo's ZIP and runs one command with Node and `clasp`. The file sits beside KOS's `run.js` and shares its registry folder, so KOS's tools don't change.
+
+| KOS's rule | Here |
+|---|---|
+| A ZIP replaces the whole folder | The same, and only the files Google needs are pushed |
+| Script and link IDs live in the registry, never in a repo | The same |
+| Nothing is pushed under the wrong Google account | The same: the account is named once, on the first run |
+| One link for good. Each push cuts a version and moves the link to it | The same, and it prints how to go back |
+| The same code cuts no new version | The same |
+| Each push carries its commit | The same. The version packet reports it, so drift shows by itself |
+| Production credentials stay on the owner's computer | The same. No CI job can push to the school |
+
+**One rule is new.** The tool refuses to push code that asks Google for more than "Living in the same account as KOS" allows. The CI check can be merged past; this one runs last, on the owner's computer.
+
+Step 0 goes out this way too, to the project that will become Drive Mothership, so the pipeline is tried before anything depends on it.
+
 ## What is reused
 
 | From | What |
 |---|---|
 | `gas/` here | The GitHub client, the caller checks, the queue with its Flow test and monitor, the version report |
-| KOS | Copy, file and share from one account; settings written into the copy; the nightly library; the guardrails above and the checks that hold them |
+| KOS | Copy, file and share from one account; settings written into the copy; the nightly library; the guardrails above and the checks that hold them; the deploy rules |
 | Mothership's floor | The same checks as every other spoke |
 
 The files from `gas/` stay canonical here and are copied by a script that fails CI when a copy differs, like the floor files. Two hand-kept copies would drift.
@@ -210,13 +228,12 @@ Student data would also need KOS's kind of field-by-field record, a rule for how
 
 ## Owner steps, in order
 
-1. Create an empty repo named `drive-mothership`, and give Claude's GitHub App access to it.
-2. Run the five step 0 checks in the KOS account. They will come as one file to paste, each with the line it should print.
+1. ~~Create the `drive-mothership` repo.~~ Done 2026-12-29: private, and Claude's GitHub App can reach it.
+2. Push step 0 with that repo's deploy tool and run its five checks in the KOS account. Its `step0` folder has the steps.
 
 ## Decisions still open
 
 | Question | Suggested |
 |---|---|
-| Is the `drive-mothership` repo public or private? | Private. The packet rules already keep personal data out; private is a second lock. It costs CI minutes, which are free only on public repos |
 | Who is the first person besides the owner to use it? | Decide after step 7 and the district's answer |
 | What is the first template? | Something the owner would use that week, with no student data |
