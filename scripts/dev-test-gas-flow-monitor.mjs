@@ -50,7 +50,7 @@ console.log('error, test and canary rows are not answers');
   ] }).report();
   check('none counts as answered', r.answered === 0 && r.everAnswered === false);
   check('the empty one is counted as empty, and overdue', r.emptyOutput === 1 && r.overdue === 1);
-  check('the test row is counted apart', r.testAnswered === 1 && r.testWaiting === 0);
+  check('the test row is in none of the counts', r.harvestFailed === 0);
 }
 {
   const r = setup({ review: [row(minsAgo(300), 'ERROR_HARVEST_FAILED', 'x')] }).report();
@@ -61,7 +61,7 @@ console.log('error, test and canary rows are not answers');
     [minsAgo(300), 'tenant', 'canary', 'HARVESTED', 'p', 'x', ''],
     [minsAgo(300), 'tenant', '_fixture', 'READY', 'p', '', '']
   ] }).ctx.checkLearningQueueLiveness_({ queueSheetId: 'sheet-1' });
-  check('the learning queue leaves them out too', l.answered === 0 && l.overdue === 0 && l.testWaiting === 1);
+  check('the learning queue leaves them out too', l.answered === 0 && l.overdue === 0 && l.ready === 0);
 }
 
 console.log('overdue means unanswered since the last answer; earlier gaps are missed');

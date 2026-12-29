@@ -97,7 +97,7 @@ function makeFakeGithubFactory(github) {
 // "start at 0" reasoning as enqueueReviewRow_'s own dedup scan.
 function queuedLearningRows(sheet) {
   return sheet._rows.map((r) => ({
-    kind: r[1], tenantId: r[2], readyStatus: r[3], promptText: r[4], geminiOutput: r[5], contextJson: r[6]
+    kind: r[1], tenantId: r[2], readyStatus: r[3], promptText: r[4], geminiOutput: r[5], contextJson: r[6], requestId: r[7]
   }));
 }
 
@@ -192,7 +192,8 @@ function testLongLessonsAreTrimmedToFitOneCell() {
   };
   const rows = run();
   check('the tenant and the shared prompt are both queued', rows.length === 2);
-  for (const { kind, promptText } of rows) {
+  for (const { kind, promptText, requestId } of rows) {
+    check(`${kind}: the prompt asks for the row's own id back`, /^learn-/.test(requestId) && promptText.includes(`"request_id": "${requestId}"`));
     check(`${kind}: fits, and uses the room`, promptText.length <= 49000 && promptText.length > 48000);
     check(`${kind}: the newest entries are kept`, promptText.includes('- long entry 699 ') && promptText.includes('- longer entry 1199 '));
     check(`${kind}: the oldest are left out, and it says so`, !promptText.includes('- long entry 0 ') && promptText.split('[... older entries left out ...]').length === 3);

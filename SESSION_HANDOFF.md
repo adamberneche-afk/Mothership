@@ -85,7 +85,7 @@ Written for whoever (human or a fresh Claude Code session) picks this up next. R
 
 > **Update (2026-12-29, night): why the hub never found anything.** An on-demand review led to the live queue sheet. Merged is not live: the old hub keeps these faults until a push, and the plan is still to move rather than push it.
 > - **Every finding was lost.** All five rows with a finding (one false finding about KOS code, one weak one about TSO copied to four rows) failed to parse, because Workspace turns `n@` into a link. The harvest now undoes that.
-> - **The old Flow writes one answer into several rows.** Seen for certain on 2026-12-28, when TSO's answer was logged for four repos. Answers now carry a `review_id`, and one in the wrong row is asked for again. **Owner step if a Flow is ever used on the new hub:** make its update step change the trigger row only. With `HUB_ANSWERS_QUEUE` there is no Flow and neither fault can happen.
+> - **The old Flow writes one answer into several rows.** Seen for certain on 2026-12-28, when TSO's answer was logged for four repos. Answers now carry a `review_id`, and one in the wrong row is asked for again. The Flow steps in README now prevent it (see "after the documents" below).
 > - **The model saw little of each commit.** Of December's 54 commits with code, the typical one was 41% visible; with the new limits it is shown whole, and 32 to 36 of the 54 are.
 > - **Treat every "no findings" from before the new hub as "not reviewed".**
 > - **Still true:** the poller reviews only each repo's newest commit at each check, so commits between checks are skipped unless a merge commit carries them.
@@ -96,6 +96,13 @@ Written for whoever (human or a fresh Claude Code session) picks this up next. R
 > - **`CICD_FLOOR.md` described a distributor that was never built.** It now says so (item 17).
 > - **The new hub will use a Workspace Studio Flow, not a Gemini API key** (the owner's decision). `HUB_ANSWERS_QUEUE` stays unset. The new account must have Workspace Studio, so check that first; the steps in [`NOTEBOOK_PILOT_DESIGN.md`](./NOTEBOOK_PILOT_DESIGN.md) are changed to match.
 > - **TSO:** the weekly scheduled task "tais-rag expiry guard" warned every Monday about a database deleted in November. Turned off 2026-12-29, not deleted; if TSO gets a new database (item 37), its dates must be changed before it is turned back on.
+
+> **Update (2026-12-29, after the documents): the hub's side of the Flow, hardened before the owner builds it.** From a review of KOS's live Flows and of Argoloth's version. Tested against a simulated Flow only; not on a live hub.
+> - **Each queue row has a unique `RequestId`,** which the Flow's update step matches on. Before, no column was different on every row, which may be how the old Flow put one answer into several.
+> - **`READY` is set as its own edit,** rows the Flow skips are asked for again by themselves, and an unusable learning answer is asked for again instead of dropped.
+> - **`installReviewQueueFixtureNow` and `installLearningQueueFixtureNow` are now a Flow test** that can be repeated; the `...LivenessNow` checks name the step that is wrong.
+> - **The Flow steps in README changed** ("Native Workspace Inference", step 2): build the new hub's Flows from there, not from the old hub's.
+> - **Argoloth's own Flow has not been built in Studio yet,** by its handoff, so KOS's are the only ones proven, and only in the school account.
 
 ---
 

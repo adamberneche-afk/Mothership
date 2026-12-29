@@ -24,13 +24,14 @@
 //   1. processRequest_()/runRecursiveLearning_() build a prompt exactly as
 //      before (same context-gathering, same skip logic, same quota gate),
 //      then enqueueReviewRow_()/enqueueLearningRow_() write one flat row
-//      with ReadyStatus = "READY" instead of calling an AI endpoint
+//      and set its ReadyStatus to "READY" instead of calling an AI endpoint
 //      synchronously.
 //   2. A human builds a Workspace Flow, once, in the Workspace UI (see
 //      README.md's "Deploy Without Vercel" section for the exact steps) -
-//      watching this sheet for ReadyStatus = "READY", extracting
-//      PromptText, asking Gemini via Flow's own native step, and writing
-//      the raw response into GeminiFullOutput + ReadyStatus = "EVALUATED".
+//      watching this sheet for ReadyStatus = "READY", asking Gemini with
+//      each row's PromptText via Flow's own native step, and writing the
+//      raw response into GeminiFullOutput + ReadyStatus = "EVALUATED" on the
+//      row with the same RequestId.
 //      Nothing in this repo can build that Flow - Studio/Flow has no
 //      deploy API, the same constraint cas-ccps hit.
 //   3. harvestReviewResults_()/harvestLearningResults_(), installed on a
@@ -49,6 +50,9 @@
 // surfaces later, once harvested. call-hub.yml's own run just shows
 // "queued", not "found 2 issues" - a real, disclosed trade-off of choosing
 // native inference over a synchronous API call, not a bug in this design.
+//
+// Studio also skips rows now and then, so each harvest run first asks again
+// for rows that have waited too long (askAgain_).
 //
 // Studio's own run log shows "Run Completed" in green even when a step
 // matched zero rows or a lookup failed silently - confirmed the hard way
@@ -72,12 +76,17 @@ const RQ = {
   COMMIT_SHA: 4,
   READY_STATUS: 5,        // READY -> EVALUATED -> HARVESTED
                            // (or ERROR_EMPTY_OUTPUT / ERROR_HARVEST_FAILED; and
-                           // RETRY_<n> / ERROR_NO_ANSWER from queue_answerer.js)
-  PROMPT_TEXT: 6,          // written by processRequest_(); Studio's Extract
-                           // step reads this via @trigger.PromptText
-  GEMINI_FULL_OUTPUT: 7    // written by the Studio Flow's own Ask Gemini step
+                           // RETRY_<n> / ERROR_NO_ANSWER from queue_answerer.js).
+                           // Blank: not asked yet, or about to be asked again.
+  PROMPT_TEXT: 6,          // the Flow's Ask Gemini step reads this and nothing else
+  GEMINI_FULL_OUTPUT: 7,   // written by the Studio Flow's own Ask Gemini step
+  REQUEST_ID: 8,           // unique; the Flow's update step finds its row by this
+  ASKS: 9,                 // how many times ReadyStatus was set to READY
+  ASKED_AT: 10,            // when it last was
+  HARVESTED_AT: 11         // set once the answer was used, so it is never used twice
 };
-const RQ_HEADERS = ['Timestamp', 'Owner', 'Repo', 'Mode', 'CommitSha', 'ReadyStatus', 'PromptText', 'GeminiFullOutput'];
+const RQ_HEADERS = ['Timestamp', 'Owner', 'Repo', 'Mode', 'CommitSha', 'ReadyStatus', 'PromptText', 'GeminiFullOutput',
+  'RequestId', 'Asks', 'AskedAt', 'HarvestedAt'];
 
 // LearningQueue columns (0-based) - one row per tenant pass, or the shared
 // pool pass, per monthly runRecursiveLearning_() invocation. Kind
@@ -90,21 +99,45 @@ const LQ = {
   READY_STATUS: 3,
   PROMPT_TEXT: 4,
   GEMINI_FULL_OUTPUT: 5,
-  CONTEXT_JSON: 6           // shared_pool rows only: JSON-stringified Contributor-N -> real
+  CONTEXT_JSON: 6,          // shared_pool rows only: JSON-stringified Contributor-N -> real
                              // {owner, repo, tenantId} label map, exactly as it was when the
                              // prompt was built. Load-bearing for the evidence-bar check and
                              // the PR body at harvest time, so it's persisted here rather than
                              // re-derived from spokes.json - which could have a different
                              // opt-in list by the time a Flow answers, silently changing what
                              // each "Contributor N" label means. Blank for 'tenant' rows.
+  REQUEST_ID: 7,            // these four as in RQ
+  ASKS: 8,
+  ASKED_AT: 9,
+  HARVESTED_AT: 10
 };
-const LQ_HEADERS = ['Timestamp', 'Kind', 'TenantId', 'ReadyStatus', 'PromptText', 'GeminiFullOutput', 'ContextJson'];
+const LQ_HEADERS = ['Timestamp', 'Kind', 'TenantId', 'ReadyStatus', 'PromptText', 'GeminiFullOutput', 'ContextJson',
+  'RequestId', 'Asks', 'AskedAt', 'HarvestedAt'];
+
+// What code that works on either tab needs to know about it.
+function queueLayout_(tab) {
+  const review = tab === QUEUE_TAB_REVIEW;
+  const c = review ? RQ : LQ;
+  return {
+    tab, headers: review ? RQ_HEADERS : LQ_HEADERS, rowKind: review ? reviewRowKind_ : learningRowKind_,
+    timestampCol: c.TIMESTAMP, statusCol: c.READY_STATUS, promptCol: c.PROMPT_TEXT, outputCol: c.GEMINI_FULL_OUTPUT,
+    requestIdCol: c.REQUEST_ID, asksCol: c.ASKS, askedAtCol: c.ASKED_AT, harvestedAtCol: c.HARVESTED_AT
+  };
+}
 
 function ensureQueueTab_(ss, tabName, headers) {
   let sheet = ss.getSheetByName(tabName);
   if (!sheet) {
     sheet = ss.insertSheet(tabName);
     sheet.appendRow(headers);
+    return sheet;
+  }
+  // A tab made before the last columns existed gets their headers. Any other
+  // difference is left for the binding check to report.
+  const have = sheet.getRange(1, 1, 1, headers.length).getValues()[0].map((v) => String(v).trim());
+  const known = have.indexOf('');
+  if (known > 0 && have.every((v, i) => v === (i < known ? headers[i] : ''))) {
+    headers.slice(known).forEach((h, i) => sheet.getRange(1, known + i + 1).setValue(h));
   }
   return sheet;
 }
@@ -161,12 +194,129 @@ function ensureQueueSpreadsheetCreated_(config) {
   }
 }
 
+// --- Asking the Flow --------------------------------------------------------
+
+// Letters, digits and hyphens only: a Flow compares it as text.
+function newRequestId_(kind) {
+  return `${kind}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function rowOfRequest_(sheet, queue, requestId) {
+  const data = sheet.getDataRange().getValues();
+  for (let i = data.length - 1; i >= 0; i--) {
+    if (data[i][queue.requestIdCol] === requestId) return i + 1;
+  }
+  return -1;
+}
+
+// READY goes in last: it is the edit that starts the Flow, and one more edit
+// after it could start the Flow twice. The caller flushes.
+function askRow_(sheet, queue, rowNum, asks) {
+  sheet.getRange(rowNum, queue.asksCol + 1).setValue(asks);
+  sheet.getRange(rowNum, queue.askedAtCol + 1).setValue(new Date());
+  sheet.getRange(rowNum, queue.statusCol + 1).setValue('READY');
+}
+
+// Appends rows with a blank status, then sets each READY as an edit of a row
+// that is already there. A Flow that starts "when a sheet changes" can miss a
+// row that arrives READY: one of KOS's did for 40 days, and ran at once when
+// the cell was edited. If this stops in between, askAgain_ finishes the job.
+function appendAndAsk_(sheet, queue, rows) {
+  rows.forEach((row) => sheet.appendRow(row));
+  SpreadsheetApp.flush();
+  rows.forEach((row) => {
+    const rowNum = rowOfRequest_(sheet, queue, row[queue.requestIdCol]);
+    if (rowNum !== -1) askRow_(sheet, queue, rowNum, 1);
+  });
+  SpreadsheetApp.flush();
+}
+
+// How long to wait for an answer before asking again: after the first ask,
+// the second, and so on, then no more. Studio skips a row now and then, which
+// the short waits cover. The day-long ones pick rows up again by themselves
+// once a longer outage, such as Studio's daily limit, is over. Just under the
+// harvest's 30 minutes, so a run that starts a little early still counts.
+const ASK_AGAIN_MINS = [25, 25, 24 * 60, 24 * 60];
+// Studio drops runs when many rows change at once (KOS lost 38 of 81).
+const ASK_AGAIN_ROWS_PER_RUN = 10;
+// A blank row younger than this is still being queued by appendAndAsk_.
+const QUEUING_MINS = 5;
+
+function minutesSince_(value) {
+  return (Date.now() - new Date(value).getTime()) / 60000;
+}
+
+// Starts each harvest run. Asking again takes two runs: this one clears a
+// waiting row's READY, and the next sets it again, because Studio can see both
+// edits in one run as no change at all. When the hub answers its own queue
+// (queue_answerer.js) nothing is cleared: that code retries by itself.
+function askAgain_(sheet, queue, hubAnswersQueue) {
+  const data = sheet.getDataRange().getValues();
+  let touched = 0;
+  for (let i = 1; i < data.length && touched < ASK_AGAIN_ROWS_PER_RUN; i++) {
+    const row = data[i];
+    const rowNum = i + 1;
+    const kind = queue.rowKind(row);
+    const status = String(row[queue.statusCol] || '').trim();
+    const hasOutput = String(row[queue.outputCol] || '').trim() !== '';
+    if (kind === 'canary' || !String(row[queue.promptCol] || '').trim()) continue;
+
+    if (status === '') {
+      const asks = Number(row[queue.asksCol]) || 0;
+      if (asks === 0 && minutesSince_(row[queue.timestampCol]) < QUEUING_MINS) continue;
+      // An answer that arrived after the row was cleared still counts.
+      if (hasOutput) sheet.getRange(rowNum, queue.statusCol + 1).setValue('EVALUATED');
+      else askRow_(sheet, queue, rowNum, asks + 1);
+      touched++;
+      continue;
+    }
+
+    if (hubAnswersQueue || kind !== 'real' || status !== 'READY' || hasOutput) continue;
+    const waitMins = ASK_AGAIN_MINS[(Number(row[queue.asksCol]) || 1) - 1];
+    if (!(minutesSince_(row[queue.askedAtCol] || row[queue.timestampCol]) >= waitMins)) continue;
+    // Read again: the Flow may have answered since.
+    const fresh = sheet.getRange(rowNum, 1, 1, queue.headers.length).getValues()[0];
+    if (String(fresh[queue.statusCol]).trim() !== 'READY' || String(fresh[queue.outputCol]).trim()) continue;
+    // Counted now, for a row queued before the Asks column existed.
+    if (!row[queue.asksCol]) sheet.getRange(rowNum, queue.asksCol + 1).setValue(1);
+    sheet.getRange(rowNum, queue.statusCol + 1).setValue('');
+    touched++;
+  }
+  if (touched) {
+    SpreadsheetApp.flush();
+    Logger.log(`[${queue.tab}] ${touched} unanswered row(s) are being asked for again.`);
+  }
+  return touched;
+}
+
+// What harvest does with an answer it can't use while the row is young.
+function askForBetterAnswer_(sheet, queue, rowNum, row) {
+  sheet.getRange(rowNum, queue.outputCol + 1).setValue('');
+  askRow_(sheet, queue, rowNum, (Number(row[queue.asksCol]) || 1) + 1);
+}
+
+// True when harvest is done with an EVALUATED row without using its answer:
+// a test row only proves the Flow works, and an answer already used can
+// arrive a second time when a slow Flow run and a repeat ask overlap.
+function settleWithoutUse_(sheet, queue, rowNum, row) {
+  if (queue.rowKind(row) !== 'fixture' && !row[queue.harvestedAtCol]) return false;
+  sheet.getRange(rowNum, queue.statusCol + 1).setValue('HARVESTED');
+  return true;
+}
+
+function markHarvested_(sheet, queue, rowNum) {
+  sheet.getRange(rowNum, queue.harvestedAtCol + 1).setValue(new Date());
+  sheet.getRange(rowNum, queue.statusCol + 1).setValue('HARVESTED');
+}
+
 // enqueueReviewRow_ - dedup on Owner+Repo+Mode+CommitSha among rows not yet
 // HARVESTED, the same key shape the decision-log dedup this replaces the
 // synchronous half of already used. A retried/duplicate call-hub.yml POST
 // for the same commit+mode must never queue a second row while the first
 // is still waiting on a Flow answer.
-function enqueueReviewRow_(sheet, { owner, repo, mode, commitSha, promptText }) {
+//
+// hold: append the row but don't ask the Flow (the canary answers its own).
+function enqueueReviewRow_(sheet, { owner, repo, mode, commitSha, promptText, hold }) {
   const data = sheet.getDataRange().getValues();
   const key = `${owner}|${repo}|${mode}|${commitSha}`;
   // Starts at row 0, not 1 - deliberately does not assume a header row is
@@ -179,16 +329,22 @@ function enqueueReviewRow_(sheet, { owner, repo, mode, commitSha, promptText }) 
     const rowKey = `${data[i][RQ.OWNER]}|${data[i][RQ.REPO]}|${data[i][RQ.MODE]}|${data[i][RQ.COMMIT_SHA]}`;
     if (rowKey === key) return { alreadyQueued: true };
   }
-  sheet.appendRow([new Date(), owner, repo, mode, commitSha, 'READY', promptText, '']);
-  return { alreadyQueued: false };
+  const requestId = newRequestId_('review');
+  const row = [new Date(), owner, repo, mode, commitSha, '', promptText, '', requestId, '', '', ''];
+  if (hold) sheet.appendRow(row);
+  else appendAndAsk_(sheet, queueLayout_(QUEUE_TAB_REVIEW), [row]);
+  return { alreadyQueued: false, requestId };
 }
 
 // No dedup here, unlike enqueueReviewRow_ - runRecursiveLearning_() only
 // ever enqueues once per tenant/pool per invocation (it's the caller's own
 // loop, not a retried external POST), so a duplicate-suppression key would
 // just be dead code guarding against a case that can't happen this way.
-function enqueueLearningRow_(sheet, { kind, tenantId, promptText, contextJson }) {
-  sheet.appendRow([new Date(), kind, tenantId, 'READY', promptText, '', contextJson || '']);
+// The caller makes the requestId, because the prompt asks for it back.
+function enqueueLearningRow_(sheet, { kind, tenantId, promptText, contextJson, requestId, hold }) {
+  const row = [new Date(), kind, tenantId, '', promptText, '', contextJson || '', requestId, '', '', ''];
+  if (hold) sheet.appendRow(row);
+  else appendAndAsk_(sheet, queueLayout_(QUEUE_TAB_LEARNING), [row]);
 }
 
 // How long after queuing an unusable answer is asked for again instead of
@@ -206,6 +362,8 @@ function harvestReviewResults_(deps) {
     return { harvested: 0 };
   }
   const sheet = ensureQueueTab_(ss, QUEUE_TAB_REVIEW, RQ_HEADERS);
+  const queue = queueLayout_(QUEUE_TAB_REVIEW);
+  askAgain_(sheet, queue, deps.config.hubAnswersQueue);
   const data = sheet.getDataRange().getValues();
   let harvested = 0;
   let retried = 0;
@@ -214,6 +372,7 @@ function harvestReviewResults_(deps) {
     if (String(data[i][RQ.READY_STATUS]).trim() !== 'EVALUATED') continue;
     const rowNum = i + 1;
     const row = data[i];
+    if (settleWithoutUse_(sheet, queue, rowNum, row)) continue;
     const rawContent = String(row[RQ.GEMINI_FULL_OUTPUT] || '');
 
     if (!rawContent.trim()) {
@@ -229,9 +388,7 @@ function harvestReviewResults_(deps) {
     const ageMins = (Date.now() - new Date(row[RQ.TIMESTAMP]).getTime()) / 60000;
     if (problem && ageMins < ANSWER_RETRY_MINS) {
       Logger.log('[ReviewQueue] Row ' + rowNum + ': ' + problem + '. Asking again.');
-      // The status last: it is what the Flow waits for.
-      sheet.getRange(rowNum, RQ.GEMINI_FULL_OUTPUT + 1).setValue('');
-      sheet.getRange(rowNum, RQ.READY_STATUS + 1).setValue('READY');
+      askForBetterAnswer_(sheet, queue, rowNum, row);
       retried++;
       continue;
     }
@@ -241,7 +398,7 @@ function harvestReviewResults_(deps) {
         owner: row[RQ.OWNER], repo: row[RQ.REPO], mode: row[RQ.MODE], commitSha: row[RQ.COMMIT_SHA],
         rawContent, reviewId
       }, deps);
-      sheet.getRange(rowNum, RQ.READY_STATUS + 1).setValue('HARVESTED');
+      markHarvested_(sheet, queue, rowNum);
       harvested++;
     } catch (err) {
       Logger.log('[ReviewQueue] Harvest failed for row ' + rowNum + ': ' + err.message);
@@ -260,13 +417,18 @@ function harvestLearningResults_(deps) {
     return { harvested: 0 };
   }
   const sheet = ensureQueueTab_(ss, QUEUE_TAB_LEARNING, LQ_HEADERS);
+  const queue = queueLayout_(QUEUE_TAB_LEARNING);
+  askAgain_(sheet, queue, deps.config.hubAnswersQueue);
   const data = sheet.getDataRange().getValues();
   let harvested = 0;
+  let retried = 0;
+  const unusable = [];
 
   for (let i = 1; i < data.length; i++) {
     if (String(data[i][LQ.READY_STATUS]).trim() !== 'EVALUATED') continue;
     const rowNum = i + 1;
     const row = data[i];
+    if (settleWithoutUse_(sheet, queue, rowNum, row)) continue;
     const rawContent = String(row[LQ.GEMINI_FULL_OUTPUT] || '');
 
     if (!rawContent.trim()) {
@@ -275,12 +437,28 @@ function harvestLearningResults_(deps) {
       continue;
     }
 
+    // A row queued before prompts carried an id has none to check.
+    const id = String(row[LQ.REQUEST_ID] || '');
+    const requestId = id && String(row[LQ.PROMPT_TEXT] || '').indexOf(id) !== -1 ? id : '';
+    const { problem } = readLearningAnswer_(rawContent, row[LQ.KIND], requestId);
+    if (problem && minutesSince_(row[LQ.TIMESTAMP]) < ANSWER_RETRY_MINS) {
+      Logger.log('[LearningQueue] Row ' + rowNum + ': ' + problem + '. Asking again.');
+      askForBetterAnswer_(sheet, queue, rowNum, row);
+      retried++;
+      continue;
+    }
+    if (problem) {
+      sheet.getRange(rowNum, LQ.READY_STATUS + 1).setValue('ERROR_UNUSABLE_ANSWER');
+      unusable.push('row ' + rowNum + ': ' + problem);
+      continue;
+    }
+
     try {
       finalizeLearningResult_({
         kind: row[LQ.KIND], tenantId: row[LQ.TENANT_ID], rawContent,
-        contextJson: row[LQ.CONTEXT_JSON] || ''
+        contextJson: row[LQ.CONTEXT_JSON] || '', requestId
       }, deps);
-      sheet.getRange(rowNum, LQ.READY_STATUS + 1).setValue('HARVESTED');
+      markHarvested_(sheet, queue, rowNum);
       harvested++;
     } catch (err) {
       Logger.log('[LearningQueue] Harvest failed for row ' + rowNum + ': ' + err.message);
@@ -288,8 +466,13 @@ function harvestLearningResults_(deps) {
     }
   }
 
-  if (harvested > 0) SpreadsheetApp.flush();
-  return { harvested };
+  if (harvested + retried + unusable.length > 0) SpreadsheetApp.flush();
+  // Fails the run, so Google tells the owner: a learning run is monthly, and
+  // unlike a review it has no log that would show the lost answer.
+  if (unusable.length) {
+    throw new Error('LearningQueue: no usable answer for ' + unusable.join('; ') + '. Marked ERROR_UNUSABLE_ANSWER; type READY there to ask again.');
+  }
+  return { harvested, retried };
 }
 
 // A row this long without an answer is overdue. The Flow normally answers in
@@ -305,12 +488,11 @@ function emptyLivenessReport_() {
     stuckAtReady: 0,     // has an answer, but ReadyStatus never reached EVALUATED
     emptyOutput: 0,      // marked done with nothing in the output column
     gaveUp: 0,           // the hub's own attempts ran out (ERROR_NO_ANSWER, queue_answerer.js)
-    harvestFailed: 0,    // answered, but the hub failed to process it (ERROR_HARVEST_FAILED)
+    harvestFailed: 0,    // answered, but the hub couldn't use it (ERROR_HARVEST_FAILED, ERROR_UNUSABLE_ANSWER)
     unreadableTime: 0,   // unanswered rows whose Timestamp isn't a date
     overdue: 0,          // unanswered past FLOW_OVERDUE_MINS, with no answer to any later row
     missed: 0,           // the same, but the Flow has answered a later row since
-    testWaiting: 0,      // the installable fixture row; in none of the counts above
-    testAnswered: 0
+    test: null           // the last Flow test, { state, message, at }; its rows are in none of the counts above
   };
 }
 
@@ -328,36 +510,34 @@ function learningRowKind_(row) {
 // What one row says about the Flow. Harvest only picks up the literal
 // EVALUATED, so an answer under any other unfinished status is stuck: the
 // Flow's update step wrote the output and not the status.
+//
+// A blank status is a row about to be asked (askAgain_), so it is waiting too.
+// The caller has already left out rows with no prompt.
 function livenessRowState_(status, hasOutput) {
-  if (status === 'ERROR_HARVEST_FAILED') return 'harvestFailed';
+  if (status === 'ERROR_HARVEST_FAILED' || status === 'ERROR_UNUSABLE_ANSWER') return 'harvestFailed';
   if (status === 'ERROR_EMPTY_OUTPUT') return 'emptyOutput';
   if (status === 'ERROR_NO_ANSWER') return 'gaveUp';
   if (status === 'HARVESTED') return 'answered';
   if (status === 'EVALUATED') return hasOutput ? 'answered' : 'emptyOutput';
   if (hasOutput) return 'stuckAtReady';
-  return status === 'READY' || /^RETRY_\d+$/.test(status) ? 'ready' : 'ignored';
+  return status === '' || status === 'READY' || /^RETRY_\d+$/.test(status) ? 'ready' : 'ignored';
 }
 
 // Rows are appended, so sheet order is queue order: a row below another was
 // queued after it. Only the hub's enqueue time is recorded, never when an
 // answer landed, which is why "since the last answer" is read off row order.
-function checkQueueLiveness_(sheet, { statusCol, outputCol, timestampCol, rowKind }) {
+function checkQueueLiveness_(sheet, queue) {
+  const { statusCol, outputCol, timestampCol, promptCol, rowKind } = queue;
   const data = sheet.getDataRange().getValues();
   const report = emptyLivenessReport_();
   const nowMs = Date.now();
+  report.test = judgeFlowTest_(data, queue);
   for (let i = 1; i < data.length; i++) {
     const row = data[i];
-    const kind = rowKind(row);
-    if (kind === 'canary') continue;
+    if (rowKind(row) !== 'real' || !String(row[promptCol] || '').trim()) continue;
     const hasOutput = String(row[outputCol] || '').trim() !== '';
     const state = livenessRowState_(String(row[statusCol] || '').trim(), hasOutput);
     if (state === 'ignored') continue;
-    if (kind === 'fixture') {
-      if (state === 'answered' || state === 'harvestFailed') report.testAnswered++;
-      else report.testWaiting++;
-      continue;
-    }
-
     report[state]++;
     if (state === 'answered' || state === 'harvestFailed') {
       report.everAnswered = true;
@@ -384,18 +564,14 @@ function checkReviewQueueLiveness_(config) {
   const ss = openQueueSpreadsheet_(config);
   if (!ss) return emptyLivenessReport_();
   const sheet = ensureQueueTab_(ss, QUEUE_TAB_REVIEW, RQ_HEADERS);
-  return checkQueueLiveness_(sheet, {
-    statusCol: RQ.READY_STATUS, outputCol: RQ.GEMINI_FULL_OUTPUT, timestampCol: RQ.TIMESTAMP, rowKind: reviewRowKind_
-  });
+  return checkQueueLiveness_(sheet, queueLayout_(QUEUE_TAB_REVIEW));
 }
 
 function checkLearningQueueLiveness_(config) {
   const ss = openQueueSpreadsheet_(config);
   if (!ss) return emptyLivenessReport_();
   const sheet = ensureQueueTab_(ss, QUEUE_TAB_LEARNING, LQ_HEADERS);
-  return checkQueueLiveness_(sheet, {
-    statusCol: LQ.READY_STATUS, outputCol: LQ.GEMINI_FULL_OUTPUT, timestampCol: LQ.TIMESTAMP, rowKind: learningRowKind_
-  });
+  return checkQueueLiveness_(sheet, queueLayout_(QUEUE_TAB_LEARNING));
 }
 
 // checkQueueBinding_ - compares a tab's actual header row (row 1) against
@@ -439,78 +615,101 @@ function checkLearningQueueBinding_(config) {
   return checkQueueBinding_(sheet, LQ_HEADERS);
 }
 
-// FIXTURE_MARKER - the stable Owner/Repo (review) or TenantId (learning)
-// value a fixture row uses so a human building a Flow has a known, stable
-// value to search for in their test run, and so this code can check
-// idempotently whether one is already installed.
-const FIXTURE_MARKER = '_fixture';
-
-// installReviewQueueFixture_/installLearningQueueFixture_ - installable
-// known-good test data, so a human building a Flow against this sheet has
-// something to point its first test run at without waiting for real
-// reviews or a monthly learning run. Idempotent:
-// checks for an existing fixture row first, never appends a second one.
+// --- Testing a Flow ---------------------------------------------------------
+// installReviewQueueFixtureNow/installLearningQueueFixtureNow put two test
+// rows in the queue, and ...LivenessNow says what came back. Two rows,
+// because Studio can hand one run several and a Flow without a "Repeat for
+// each" then gives them all one answer. Each is as long as a real prompt, has
+// its own id on the first line and asks for that id at the very end, so a
+// right answer shows the whole prompt was read and the right row was updated.
 //
-// The review fixture's safety doesn't depend on how it's answered: Owner/
-// Repo = "_fixture"/"_fixture" isn't a real GitHub repo, so even a
-// has_findings: true answer on a live (non-dry-run) deployment fails at
-// github.issues.create with a 404 - not wrapped in its own try/catch inside
-// finalizeReviewResult_, but harvestReviewResults_()'s own per-row try/catch
-// (see above) still catches it, marks the row ERROR_HARVEST_FAILED, and
-// nothing else happens: no crash, no real issue, just a row a human needs
-// to glance at. Accepted as-is rather than adding a second guard layer -
-// testing a Flow against a live deployment without ever trying dry-run
-// first is already the unusual, higher-risk path.
-function installReviewQueueFixture_(config) {
-  const ss = openQueueSpreadsheet_(config);
-  if (!ss) return { ok: false, reason: 'No queue spreadsheet available' };
-  const sheet = ensureQueueTab_(ss, QUEUE_TAB_REVIEW, RQ_HEADERS);
+// Run it as often as you like: earlier test rows are closed first. A row that
+// was READY before the Flow was turned on never starts it, so a new Flow
+// always needs a new test. Harvest never acts on a test row's answer.
 
-  const data = sheet.getDataRange().getValues();
-  for (let i = 0; i < data.length; i++) {
-    if (data[i][RQ.OWNER] === FIXTURE_MARKER && data[i][RQ.REPO] === FIXTURE_MARKER) {
-      return { ok: true, alreadyInstalled: true };
-    }
-  }
+const FIXTURE_MARKER = '_fixture'; // Owner and Repo, or TenantId, of a test row
+const FLOW_TEST_CHARS = 48000;
+const FLOW_TEST_GIVE_UP_MINS = 10;
 
-  const promptText = 'This is a fixture row installed by installReviewQueueFixture_(), not a real review request. ' +
-    'Point a Flow you are building/testing at this row: it has a stable Owner/Repo ("_fixture"/"_fixture") to find, ' +
-    'and answering it is safe to experiment with - this deployment can never file a real issue against an owner/repo ' +
-    'that does not exist on GitHub (see installReviewQueueFixture_\'s own comment in review_queue.js). Write your test ' +
-    'answer as JSON into GeminiFullOutput, e.g. {"has_findings": false}, and set ReadyStatus to EVALUATED.';
-  enqueueReviewRow_(sheet, { owner: FIXTURE_MARKER, repo: FIXTURE_MARKER, mode: 'fixture', commitSha: FIXTURE_MARKER, promptText });
-  return { ok: true, alreadyInstalled: false };
+function flowTestPrompt_(id) {
+  const start = `Test id: ${id}\n\n`;
+  const end = '\nThis tests a Flow; it is not a real request. Respond with ONLY this JSON, ' +
+    'with the test id from the first line in place of the dots: {"test_id": "..."}';
+  const line = 'This line only makes the test as long as a real request. Ignore it.\n';
+  return start + line.repeat(Math.floor((FLOW_TEST_CHARS - start.length - end.length) / line.length)) + end;
 }
 
-// Unlike the review fixture, the learning fixture is NOT inherently
-// side-effect-free if answered has_proposal: true on a live deployment:
-// finalizeTenantLearning_ always opens its PR against THIS hub repo itself
-// (HUB_OWNER/HUB_REPO), using TenantId only as a label - "_fixture" isn't
-// a nonexistent target the way "_fixture"/"_fixture" is for the review
-// fixture, so that answer would create a real (reviewable, not
-// auto-merged, but real) branch and PR here. Prefer has_proposal: false
-// unless deliberately exercising that path - said explicitly in the row's
-// own PromptText below so a human building a Flow test run sees it.
-function installLearningQueueFixture_(config) {
+function installFlowTest_(config, tab, makeRow) {
   const ss = openQueueSpreadsheet_(config);
   if (!ss) return { ok: false, reason: 'No queue spreadsheet available' };
-  const sheet = ensureQueueTab_(ss, QUEUE_TAB_LEARNING, LQ_HEADERS);
+  const queue = queueLayout_(tab);
+  const sheet = ensureQueueTab_(ss, tab, queue.headers);
 
-  const data = sheet.getDataRange().getValues();
-  for (let i = 0; i < data.length; i++) {
-    if (data[i][LQ.TENANT_ID] === FIXTURE_MARKER) {
-      return { ok: true, alreadyInstalled: true };
-    }
+  sheet.getDataRange().getValues().forEach((row, i) => {
+    if (queue.rowKind(row) !== 'fixture' || !row[queue.promptCol]) return;
+    sheet.getRange(i + 1, queue.statusCol + 1).setValue('SKIPPED');
+    sheet.getRange(i + 1, queue.promptCol + 1).setValue('');
+  });
+
+  const testId = newRequestId_('test');
+  appendAndAsk_(sheet, queue, [1, 2].map((n) => makeRow(`${testId}-${n}`)));
+  return { ok: true, testId };
+}
+
+function installReviewQueueFixture_(config) {
+  return installFlowTest_(config, QUEUE_TAB_REVIEW, (id) =>
+    [new Date(), FIXTURE_MARKER, FIXTURE_MARKER, 'fixture', FIXTURE_MARKER, '', flowTestPrompt_(id), '', id, '', '', '']);
+}
+
+function installLearningQueueFixture_(config) {
+  return installFlowTest_(config, QUEUE_TAB_LEARNING, (id) =>
+    [new Date(), 'tenant', FIXTURE_MARKER, '', flowTestPrompt_(id), '', '', id, '', '', '']);
+}
+
+// The newest test's result, or null if there was none:
+// { state: 'waiting' | 'passed' | 'failed', message, at }.
+function judgeFlowTest_(data, queue) {
+  const tests = data.filter((row) => queue.rowKind(row) === 'fixture' && /^test-.+-[12]$/.test(String(row[queue.requestIdCol] || '')));
+  if (!tests.length) return null;
+  const testId = String(tests[tests.length - 1][queue.requestIdCol]).slice(0, -2);
+  const rows = tests.map((row) => ({
+    id: String(row[queue.requestIdCol]),
+    status: String(row[queue.statusCol] || '').trim(),
+    output: String(row[queue.outputCol] || '').trim(),
+    queuedAt: new Date(row[queue.timestampCol])
+  })).filter((r) => r.id.slice(0, -2) === testId);
+
+  const at = isNaN(rows[0].queuedAt) ? 'an unknown time' : rows[0].queuedAt.toISOString();
+  const result = (state, message) => ({ state, message, at });
+  const answered = rows.filter((r) => r.output);
+  const hasId = (r, id) => r.output.indexOf(id) !== -1;
+
+  if (rows.some((r) => !r.output && r.status !== 'READY' && r.status !== '')) {
+    return result('failed', 'the Flow ran but left GeminiFullOutput empty. In its update step, put the Ask Gemini result there.');
   }
-
-  const promptText = 'This is a fixture row installed by installLearningQueueFixture_(), not a real learning pass. ' +
-    'Point a Flow you are building/testing at this row: it has a stable TenantId ("_fixture") to find. Unlike the ' +
-    'ReviewQueue fixture, answering this one has_proposal: true on a LIVE deployment opens a real PR against this ' +
-    'hub repo (reviewable, not auto-merged, but real) - prefer testing with {"has_proposal": false} unless you ' +
-    'specifically intend to exercise the PR-opening path. Write your test answer as JSON into GeminiFullOutput and ' +
-    'set ReadyStatus to EVALUATED.';
-  enqueueLearningRow_(sheet, { kind: 'tenant', tenantId: FIXTURE_MARKER, promptText, contextJson: '' });
-  return { ok: true, alreadyInstalled: false };
+  if (answered.some((r) => rows.some((other) => other !== r && hasId(r, other.id)))) {
+    return result('failed', 'a row got the other row\'s answer. Put Ask Gemini and the update step inside a "Repeat for each", ' +
+      'pick every variable from its current row (never "Full list"), and update the row whose RequestId equals the current row\'s.');
+  }
+  if (answered.some((r) => !hasId(r, r.id))) {
+    return result('failed', 'Gemini answered but did not see the whole prompt. In Ask Gemini, insert PromptText from the variable ' +
+      'picker (a typed name looks the same and does nothing) and use nothing else.');
+  }
+  if (answered.length < rows.length) {
+    if (minutesSince_(rows[0].queuedAt) < FLOW_TEST_GIVE_UP_MINS) {
+      return result('waiting', `waiting for the Flow, ${answered.length} of ${rows.length} test rows answered.`);
+    }
+    if (!answered.length) {
+      return result('failed', `no answer after ${FLOW_TEST_GIVE_UP_MINS} minutes. In Studio, check that the Flow is on, watches the ${queue.tab} tab, ` +
+        'and starts when ReadyStatus is READY. If it was turned on after the test was sent, send a new test.');
+    }
+    return result('failed', 'only one of the two test rows was answered. Check that Ask Gemini and the update step are inside the ' +
+      '"Repeat for each". If they are, Studio skipped a row: send a new test.');
+  }
+  if (rows.some((r) => r.status !== 'EVALUATED' && r.status !== 'HARVESTED')) {
+    return result('failed', 'the answers are right, but ReadyStatus was not set to EVALUATED. Set it in the update step, in capitals.');
+  }
+  return result('passed', 'the Flow works. Both test rows got their own answer.');
 }
 
 // runReviewQueueCanary_/runLearningQueueCanary_ - proves the queue -> harvest
@@ -528,10 +727,8 @@ function installLearningQueueFixture_(config) {
 // decision-log dedup key finalizeReviewResult_'s own logOutcome() uses
 // (commitSha + mode), silently poisoning it for a real future review of
 // that same commit. The learning canary similarly uses a synthetic
-// tenantId ("canary") together with a unique stamp embedded in its own
-// PromptText, since enqueueLearningRow_ has no natural key to search the
-// row back out by afterward the way enqueueReviewRow_'s owner/repo/mode/
-// commitSha does.
+// tenantId ("canary"). Neither is ever set READY, so a live Flow doesn't
+// spend a run on it.
 //
 // Both canaries always answer with the SAFEST possible response
 // (has_findings: false / has_proposal: false), regardless of this
@@ -557,13 +754,10 @@ function runReviewQueueCanary_(deps) {
   const promptText = '[Canary probe] This row exists only to prove the ReviewQueue -> harvest -> decision-log ' +
     'pipeline is wired end to end. It is written and answered entirely by runReviewQueueCanary_() itself, never a ' +
     'real Flow - safe to ignore in a Flow you are building against this sheet.';
-  enqueueReviewRow_(sheet, { owner: hubOwner, repo: hubRepo, mode: 'canary', commitSha, promptText });
+  const queue = queueLayout_(QUEUE_TAB_REVIEW);
+  const { requestId } = enqueueReviewRow_(sheet, { owner: hubOwner, repo: hubRepo, mode: 'canary', commitSha, promptText, hold: true });
 
-  const data = sheet.getDataRange().getValues();
-  let rowNum = -1;
-  for (let i = data.length - 1; i >= 0; i--) {
-    if (data[i][RQ.COMMIT_SHA] === commitSha) { rowNum = i + 1; break; }
-  }
+  const rowNum = rowOfRequest_(sheet, queue, requestId);
   if (rowNum === -1) return { ok: false, reason: 'Row vanished immediately after being enqueued - something else is writing to this sheet concurrently' };
 
   // Simulate the one step only a human-built Flow normally performs.
@@ -573,7 +767,7 @@ function runReviewQueueCanary_(deps) {
 
   try {
     finalizeReviewResult_({ owner: hubOwner, repo: hubRepo, mode: 'canary', commitSha, rawContent: safeAnswer }, deps);
-    sheet.getRange(rowNum, RQ.READY_STATUS + 1).setValue('HARVESTED');
+    markHarvested_(sheet, queue, rowNum);
     return { ok: true, commitSha, message: 'Canary row enqueued, answered, and harvested end to end - the decision log should show one no_findings entry for mode=canary.' };
   } catch (err) {
     sheet.getRange(rowNum, RQ.READY_STATUS + 1).setValue('ERROR_HARVEST_FAILED');
@@ -591,16 +785,10 @@ function runLearningQueueCanary_(deps) {
   const promptText = '[Canary probe ' + stamp + '] This row exists only to prove the LearningQueue -> harvest ' +
     'pipeline is wired end to end. It is written and answered entirely by runLearningQueueCanary_() itself, never a ' +
     'real Flow - safe to ignore in a Flow you are building against this sheet.';
-  enqueueLearningRow_(sheet, { kind: 'tenant', tenantId: 'canary', promptText, contextJson: '' });
+  const queue = queueLayout_(QUEUE_TAB_LEARNING);
+  enqueueLearningRow_(sheet, { kind: 'tenant', tenantId: 'canary', promptText, contextJson: '', requestId: stamp, hold: true });
 
-  // No natural dedup key to search the row back out by (unlike the review
-  // queue's owner/repo/mode/commitSha) - the stamp embedded in PromptText
-  // above is this canary's own unique marker instead.
-  const data = sheet.getDataRange().getValues();
-  let rowNum = -1;
-  for (let i = data.length - 1; i >= 0; i--) {
-    if (String(data[i][LQ.PROMPT_TEXT]).indexOf(stamp) !== -1) { rowNum = i + 1; break; }
-  }
+  const rowNum = rowOfRequest_(sheet, queue, stamp);
   if (rowNum === -1) return { ok: false, reason: 'Row vanished immediately after being enqueued - something else is writing to this sheet concurrently' };
 
   const safeAnswer = JSON.stringify({ has_proposal: false });
@@ -609,7 +797,7 @@ function runLearningQueueCanary_(deps) {
 
   try {
     finalizeLearningResult_({ kind: 'tenant', tenantId: 'canary', rawContent: safeAnswer, contextJson: '' }, deps);
-    sheet.getRange(rowNum, LQ.READY_STATUS + 1).setValue('HARVESTED');
+    markHarvested_(sheet, queue, rowNum);
     return { ok: true, stamp, message: 'Canary row enqueued, answered, and harvested end to end - finalizeTenantLearning_ should have returned "no cross-spoke pattern" with zero writes.' };
   } catch (err) {
     sheet.getRange(rowNum, LQ.READY_STATUS + 1).setValue('ERROR_HARVEST_FAILED');
@@ -715,10 +903,10 @@ function describeLiveness_(report, queueConfigured, hubAnswers) {
   if (report.stuckAtReady > 0) parts.push(report.stuckAtReady + ' row(s) have an answer but ReadyStatus is not EVALUATED - the Flow\'s update step must set both on the same row.');
   if (report.emptyOutput > 0) parts.push(report.emptyOutput + ' row(s) were marked done with no answer in GeminiFullOutput.');
   if (report.gaveUp > 0) parts.push(report.gaveUp + ' row(s) got no usable answer in ' + ANSWER_MAX_ATTEMPTS + ' attempts (ERROR_NO_ANSWER); type READY there to try again.');
-  if (report.harvestFailed > 0) parts.push(report.harvestFailed + ' answer(s) could not be processed by the hub (ERROR_HARVEST_FAILED); see the harvest run\'s log.');
+  if (report.harvestFailed > 0) parts.push(report.harvestFailed + ' answer(s) could not be processed by the hub (ERROR_HARVEST_FAILED or ERROR_UNUSABLE_ANSWER); see the harvest run\'s log.');
   if (report.missed > 0) parts.push(report.missed + ' older row(s) were never answered, though later ones were.');
   if (report.unreadableTime > 0) parts.push(report.unreadableTime + ' unanswered row(s) have an unreadable Timestamp and count as overdue or missed.');
-  if (report.testWaiting + report.testAnswered > 0) parts.push('Test row: ' + (report.testAnswered ? 'answered' : 'not answered yet') + '.');
+  if (report.test) parts.push('Flow test of ' + report.test.at + ': ' + report.test.message);
   return parts.join(' ');
 }
 

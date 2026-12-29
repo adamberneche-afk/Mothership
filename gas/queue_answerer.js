@@ -33,15 +33,6 @@ const ANSWER_START_BUDGET_MS = 2 * 60 * 1000;
 const MODEL_CHECK_PROMPT = 'Respond with ONLY this JSON: {"ok": true}';
 const QUEUE_ANSWERER_STATUS_KEY = 'QUEUE_ANSWERER_STATUS';
 
-// Functions, not consts: the column maps live in review_queue.js, which
-// Apps Script may load after this file.
-function answerableQueue_(tab) {
-  if (tab === QUEUE_TAB_REVIEW) {
-    return { headers: RQ_HEADERS, statusCol: RQ.READY_STATUS, promptCol: RQ.PROMPT_TEXT, outputCol: RQ.GEMINI_FULL_OUTPUT, rowKind: reviewRowKind_ };
-  }
-  return { headers: LQ_HEADERS, statusCol: LQ.READY_STATUS, promptCol: LQ.PROMPT_TEXT, outputCol: LQ.GEMINI_FULL_OUTPUT, rowKind: learningRowKind_ };
-}
-
 // How many attempts a waiting row has had; null for a row not waiting.
 function answerAttempts_(status) {
   if (status === 'READY') return 0;
@@ -210,7 +201,7 @@ function readAnswererStatus_(props) {
 function answerQueue_(tab, config, httpFetch) {
   const ss = openQueueSpreadsheet_(config);
   if (!ss) return '';
-  const queue = answerableQueue_(tab);
+  const queue = queueLayout_(tab);
   const sheet = ensureQueueTab_(ss, tab, queue.headers);
   const settingsProblem = modelSettingsProblem_(config);
   const ask = settingsProblem

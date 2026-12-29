@@ -190,7 +190,7 @@ console.log('a run is bounded');
   check('the next run takes the rest', t.calls.length === 13 && t.status(13) === 'HARVESTED');
   let now = 0;
   const sheet = makeFakeSheet([RQ_HEAD, row('a'), row('b'), row('c')]);
-  const report = t.ctx.answerWaitingRows_(sheet, t.ctx.answerableQueue_('ReviewQueue'), () => { now += 90000; return { ok: true, text: NOTHING_FOUND }; }, () => now);
+  const report = t.ctx.answerWaitingRows_(sheet, t.ctx.queueLayout_('ReviewQueue'), () => { now += 90000; return { ok: true, text: NOTHING_FOUND }; }, () => now);
   check('no new call starts after two minutes', report.answered === 2 && report.waiting === 1);
 }
 {
