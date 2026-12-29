@@ -268,7 +268,7 @@ Nothing to set up here: all four run inside the Apps Script hub below, whose dep
 
 ### Alternative: Deploy Without Vercel (Google Apps Script)
 
-> **Planned (2026-12-24):** moving the hub to an account where it can call Gemini directly instead of through a Workspace Flow, and having it publish a developer notebook. See [`NOTEBOOK_PILOT_DESIGN.md`](./NOTEBOOK_PILOT_DESIGN.md). The hub can already answer its own queue ("Who answers the queue" below); the move and the notebook are still to come.
+> **Planned (2026-12-24):** moving the hub to an account the owner controls, still answered by a Workspace Flow, and having it publish a developer notebook. See [`NOTEBOOK_PILOT_DESIGN.md`](./NOTEBOOK_PILOT_DESIGN.md).
 
 Everything in steps 1-2 above (the two AI-calling endpoints and their config) can run on Google Apps Script instead of Vercel, using the `gas/` directory instead of `api/`. The two most common reasons to prefer this: you don't have (or don't want) a Vercel account, or your Vercel deployment sits behind Deployment Protection and you can't get a bypass token - Apps Script Web Apps have no equivalent forced auth wall, so there's nothing to bypass.
 
@@ -286,7 +286,7 @@ Everything in steps 1-2 above (the two AI-calling endpoints and their config) ca
 **Who answers the queue.** Every review and learning prompt waits as a row in the queue Sheet until something answers it. There are two ways, and only one may be on:
 
 - **The hub itself (`gas/queue_answerer.js`)**, where a Gemini API key is allowed. In the settings page set `AI_API_KEY`, `AI_MODEL` (for example `gemini-3.5-flash-lite`) and `AI_BASE_URL` (for Gemini, `https://generativelanguage.googleapis.com/v1beta/openai`), run `runQueueAnswererCheckNow` in the editor, and when it answers set `HUB_ANSWERS_QUEUE` to `true`. Turn off any Flow on the same Sheet first. Prompts contain repo code, and Google may use free-tier content to improve its products, so use a paid key before reviewing a private repo.
-- **A Workspace Studio Flow**, for a managed account that allows neither (the next paragraph). This is the default, and a key on its own does not change it.
+- **A Workspace Studio Flow** (the next paragraph). This is the default, needs no key, and is the owner's choice for the new hub too (2026-12-29). A key on its own does not change it.
 
 The hub answers just before each harvest, every 30 minutes: up to ten rows a run. A failure is never read as "no findings". A bad key, wrong model or missing setting stops the run, fails the execution and leaves the rows waiting; a rate limit or outage also leaves them waiting. When a call is refused, the hub sends one tiny test prompt, to tell a bad row from a bad setup. A row whose own answer is unusable (empty, cut off, not JSON) becomes `RETRY_1`, `RETRY_2`, then `ERROR_NO_ANSWER`, which fails the execution once; type `READY` there to try it again. `checkFlowsAnswering` emails the owner if rows go two hours unanswered. **Tested only against a simulated model so far, not on a live hub.**
 

@@ -1,6 +1,6 @@
 # Design: the hub's new home, and a notebook that keeps itself current
 
-**Status: proposed 2026-12-24. Step 2 of the order of work is built (2026-12-29, `gas/queue_answerer.js`), not deployed.** The hub has not moved, and the notebook is not built.
+**Status: proposed 2026-12-24; changed 2026-12-29 to use a Workspace Studio Flow instead of a Gemini API key.** The hub has not moved, and the notebook is not built.
 
 The owner asked for two things:
 
@@ -31,20 +31,18 @@ Four things to do differently:
 
 ## Part 1: Move the hub
 
-### What the move changes for the better
+### Who answers the reviews: a Flow (decided 2026-12-29)
 
-The hub hands every review to a hand-built Workspace Studio Flow for one reason: the managed account doesn't allow Google Cloud access or a Gemini API key (`gas/review_queue.js`, header comment). Outside it, that reason is gone. **The hub can call Gemini itself, and the Flow, the hardest part to build and to watch, can go.**
+**The owner chose a Workspace Studio Flow over a Gemini API key.** The first draft of this design had the hub call Gemini itself. That is built (`gas/queue_answerer.js`) and stays in the code, switched off. Leave `HUB_ANSWERS_QUEUE` unset: with it on, the hub and the Flow would answer the same row.
 
-It may also have to go. Search results disagree on whether a personal account can use Workspace Studio at all.
+What the choice means:
 
-- The prompt, the queue, the validation, dry-run and the rate cap all stay as they are.
-- One new step replaces the Flow: take a `READY` row, send its prompt to the model, write the answer into `GeminiFullOutput`, and mark it `EVALUATED`. The existing harvest does the rest.
-- The settings already exist (`AI_API_KEY`, `AI_BASE_URL`, `AI_MODEL`), and `api/autonomous_agent.js` already makes this kind of call.
-- **As built,** it needs its own switch, `HUB_ANSWERS_QUEUE`, so a leftover key can't make the hub and a Flow answer the same row.
-- A row whose answer is unusable is retried and given up on loudly after three attempts. A bad key, a rate limit or an outage is not the row's fault, so it only waits. Neither ever becomes "no findings".
-- The harvest ran every 5 minutes because a Flow answers whenever it likes. Now one job every 30 minutes answers and harvests. That matters: a consumer account is reported to get about 90 minutes of trigger time a day, against 6 hours for a managed one.
-
-**The key should be on a paid plan before Argoloth is reviewed.** Google's pricing page lists free-tier content as used to improve its products, and paid content as not. Mothership, KOS and TSO are public; Argoloth is private.
+- **The account must have Workspace Studio.** This is the one thing to check before anything is built. Search results say a personal Google account gets it only through Google's Workspace Experiments; Google's own help page could not be opened from a cloud session to confirm it. A Workspace account whose admin has Gemini turned on is the surer choice.
+- **Two Flows, built by hand,** one for each queue tab: `ReviewQueue` and `LearningQueue`. README's "Native Workspace Inference" has the steps.
+- **Each Flow must update the trigger row only.** The old one wrote one repo's answer into several rows.
+- **Runs per month look safe.** Over the 30 days to 2026-12-28, the hub as it is now would have queued about 100 reviews at most (KOS about 60 of them). Search results give 400 runs a month on Business Standard and up, and one says 100 on Business Starter, which would be too tight. Not confirmed on Google's page.
+- **Before Argoloth is reviewed,** check that the account's terms keep prompts out of Google's training. It is private; Mothership, KOS and TSO are public.
+- **A silent Flow is noticed.** `checkFlowsAnswering` emails the owner once when rows wait more than two hours. Nothing watches the Flow itself.
 
 ### What moves
 
@@ -62,10 +60,10 @@ The last row is a rule, not a convenience: the new account never gets access to 
 ### Owner steps, in order
 
 1. **Revoke the old hub's GitHub token, on GitHub.** This can be done today and doesn't wait for anything else. The version live on 12-24 predates #95, so that token may have been readable by anyone with the web app address. Revoking it also stops the old hub, so reviews pause until the new one runs.
-2. Choose the account. A personal Google account is enough for everything in this design.
+2. Choose the account. **First check it can open Workspace Studio** (studio.workspace.google.com) and make a Flow that starts from a Google Sheets row and has an Ask Gemini step. If it can't, choose another account before going on.
 3. Create a fine-grained GitHub token limited to the hub's repos: Contents, Issues and Pull requests, read and write.
 4. Create the Apps Script project, push `gas/`, deploy the web app, and set the three new secrets. Follow README's "Alternative: Deploy Without Vercel", steps 1 to 5. **Create the project in an empty folder, not in `gas/`,** or `clasp` replaces our web app settings with blank ones.
-5. Set `AI_API_KEY`, `AI_MODEL` and `AI_BASE_URL`, run `runQueueAnswererCheckNow`, and once it answers set `HUB_ANSWERS_QUEUE` to `true`.
+5. Run `installReviewQueueFixtureNow` and `installLearningQueueFixtureNow`. They create the queue Sheet and put a test row in each tab. Then build the two Flows (README, "Native Workspace Inference", step 2) and check them with `runReviewQueueLivenessNow` and `runLearningQueueLivenessNow`. Leave `HUB_ANSWERS_QUEUE` and the `AI_` settings unset.
 6. Install the timers. Nothing runs on its own without them. In the editor, run once each: `installReviewQueueTriggers`, `installSpokePollerTriggers`, `installWeeklyJobTriggers`, `installFlowMonitorTrigger` and `installDeployVersionReportTrigger`. (A deploy that calls `?endpoint=install-triggers` does all five.)
 7. Run the hub's checks: `runReviewQueueCanaryNow`, `pollSpokesDebug`, `showSpokePollStatus`, `runReportDeployVersionNow`. The last one, on a match, closes issue #78.
 8. In the old account, delete the old hub's triggers and archive its deployment.
@@ -144,7 +142,7 @@ The hub never shares a Doc or a notebook. Sharing stays the owner's choice, by h
 |---|---|---|
 | 0. Check that a notebook follows a rewritten Doc | Owner | A notebook in the new account answers from new text with no manual sync |
 | 1. Revoke the old token | Owner | GitHub no longer lists it |
-| 2. Let the hub answer its own queue (one PR). Built 2026-12-29 | Claude Code | Tests cover a good answer, a failed call, and a row that gives up |
+| 2. Check the new account can run the Flow | Owner | A test Flow in that account answers a Sheets row |
 | 3. Move the hub | Owner | The checks in "Owner steps" pass and issue #78 closes |
 | 4. Test the narrow Drive permission in the new hub | Both | It creates, finds, rewrites and reads back one Doc, and the hub's other jobs still run |
 | 5. The publisher, Mothership only (one PR) | Claude Code | See below |
@@ -162,12 +160,12 @@ The hub never shares a Doc or a notebook. Sharing stays the owner's choice, by h
 
 ## The other repos
 
-- **Argoloth:** has its own publisher as of 2026-12-28, at the owner's request (merged in Argoloth #17, not yet deployed). Its story lives in its own Sheets, not in GitHub, so its own Apps Script project publishes them. **The hub must not publish an Argoloth notebook too.** The notebook holds the game master's secrets and is never shared. Reviews of Argoloth still wait for a paid key.
+- **Argoloth:** has its own publisher as of 2026-12-28, at the owner's request (merged in Argoloth #17, not yet deployed). Its story lives in its own Sheets, not in GitHub, so its own Apps Script project publishes them. **The hub must not publish an Argoloth notebook too.** The notebook holds the game master's secrets and is never shared. Reviews of Argoloth wait for the check on the account's terms (Part 1).
 - **TSO:** leave out its weekly issue exports (80 MB). Waits on whether TSO continues. On hold by the owner's instruction.
 - **KOS:** keeps its own publisher, in its own account. Two publishers for one notebook would fight.
 
 ## Decisions for the owner
 
-1. **Which account** will own the hub.
-2. **Free or paid Gemini key.** Recommended: paid, with a spending limit.
+1. **Which account** will own the hub. It must have Workspace Studio.
+2. **Who answers the reviews.** Decided 2026-12-29: a Workspace Studio Flow.
 3. **Reviews paused until the move is done?** Recommended: yes. 745 of 852 reviews since 2026-11-02 were of the hub's own log commits, so little is lost. What was found on 2026-12-29 makes that stronger: the old hub loses every finding and can log one repo's answer for another, so its results can't be used.
