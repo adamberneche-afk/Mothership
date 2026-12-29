@@ -23,6 +23,8 @@ The AI CTO Hub implements a centralized intelligence system that manages multipl
 - **Global Cost Management**: All AI traffic flows through a single deployment. Ours runs on Google Apps Script (see [Alternative: Deploy Without Vercel](#alternative-deploy-without-vercel-google-apps-script)); Vercel stays a supported option that we don't deploy
 - **Structural Consistency**: Ensures coding standards and architectural decisions align across the portfolio
 
+**Drive Mothership is a second, separate hub.** It is a workbench for making small apps inside a school's Google domain, where GitHub is blocked. Its code is in the private `drive-mothership` repo, which takes its standards and checks from here, and its design is [`DRIVE_MOTHERSHIP_DESIGN.md`](./DRIVE_MOTHERSHIP_DESIGN.md). In this README, "the hub" always means the reviewer in `gas/`.
+
 ## Core Components
 
 ### Universal Lessons (`universal_lessons.md`)
@@ -178,6 +180,10 @@ No backend of its own: `manifest.json`/`sw.js` make it installable (add-to-home-
 **Staying current without asking:** the page refetches automatically when you switch back to its tab, or when the browser reports connectivity restored after being offline - both deliberately budget-respecting (only fetches what's actually gone stale per spoke, reusing the same cache above) rather than a blind polling interval that would need re-tuning every time a spoke is added. `document.title` picks up a `⚠` marker when any spoke has a genuine problem (never for the disclosed rate-limited state) so a backgrounded or pinned tab is still useful at a glance, and both the "Updated ..." timestamp and a rate-limited spoke's "retry in ..." countdown tick down live instead of freezing between loads. Press `r`, or click Refresh, to force an immediate check regardless of cache freshness.
 
 **Hub Health:** a second panel, above the per-spoke one, answering a different question - not "are the spokes okay," but "is the swarm's own machinery actually running." Reads this repo's own Actions run history for its two scheduled workflows (`watchdog`, `codeql` - `ci.yml` is left out on purpose, it's a PR/push code-quality gate, not a scheduled operational signal) via the same unauthenticated `api.github.com` access as everything else here, with the same caching/offline-fallback treatment. Statuses: `healthy` (last run succeeded), `failing` (completed with any other outcome), `never run`, `in progress`, plus the same `rate-limited`/`couldn't load`/`timed out` states the spoke panel already has - worst-first, same as the spoke table.
+
+### Notebooks (`scripts/notebooks.mjs`)
+
+`npm run notebooks` writes this repo, and `drive-mothership` when its folder is beside this one, as sources for two NotebookLM notebooks. The context notebook answers why and what next; the codebase notebook answers how something works and where it is. Uploading them is by hand for now. [`notebooks/README.md`](./notebooks/README.md) has the steps, and `.github/notebook.json` says which file goes where.
 
 ### Pre-Flight Doctor Check (`scripts/doctor.js`)
 
@@ -391,7 +397,7 @@ On top of that, the Recursive Learning Loop runs monthly and looks across every 
 
 ### Registered Spokes (`spokes.json`)
 
-This repo's root `spokes.json` lists the spokes this hub knows about (`{ owner, repo, tenantId, addedAt, status, shareLearnings? }`), used by cross-spoke tooling that needs to iterate every connected project rather than operate on just one. As of 2026-10-31: `tso`, `thinkos-server`, `kos`, `argoloth` and `Mothership` itself are `active`; `tais` is `archived` (out of scope permanently, see `CICD_FLOOR.md`). All are under `tenantId: "default"` (see [Multi-Tenancy](#multi-tenancy-tenantsjson)); none has opted into the shared learning pool (`shareLearnings`) yet. `status` matters now: the spoke poller reviews every `active` entry on its timer and reports anything else as `inactive` without calling the repo, so setting a spoke to anything but `active` is how to stop the hub reviewing it. The weekly jobs (health report, feedback, pruning) also skip anything not `active`; the Recursive Learning Loop still reads every entry.
+This repo's root `spokes.json` lists the spokes this hub knows about (`{ owner, repo, tenantId, addedAt, status, shareLearnings? }`), used by cross-spoke tooling that needs to iterate every connected project rather than operate on just one. As of 2026-10-31: `tso`, `thinkos-server`, `kos`, `argoloth` and `Mothership` itself are `active`; `tais` is `archived` (out of scope permanently, see `CICD_FLOOR.md`). All are under `tenantId: "default"` (see [Multi-Tenancy](#multi-tenancy-tenantsjson)); none has opted into the shared learning pool (`shareLearnings`) yet. `status` matters now: the spoke poller reviews every `active` entry on its timer and reports anything else as `inactive` without calling the repo, so setting a spoke to anything but `active` is how to stop the hub reviewing it. The weekly jobs (health report, feedback, pruning) also skip anything not `active`; the Recursive Learning Loop still reads every entry. `drive-mothership` is not listed yet: it is private, so the hub's token has to be given access to it first.
 
 ## Testing & CI
 

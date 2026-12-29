@@ -1,6 +1,6 @@
 # Design: Drive Mothership, a workbench inside the school domain
 
-**Status, 2026-12-29: agreed in outline. The repo, the step 0 checks and the deploy tool are written; nothing has run in Google yet.** The owner agreed the four levels and asked for this document before any code.
+**Status, 2026-12-29: agreed in outline, and nothing has run in Google yet.** Merged in the `drive-mothership` repo: the step 0 checks, the deploy tool, the repo's own checks, the box, and the guardrails that are plain rules. The owner can push to the school account from 2027-01-04, and step 0 runs then.
 
 The owner wants something that works like an IDE but lives entirely in the school's Google domain: make a small app, change it with AI help, and let people use it. No one opens GitHub, because the school network blocks it, and no laptop sits in the middle.
 
@@ -74,10 +74,11 @@ A spoke's page is written by a person or an AI, and it runs in the browser of so
 1. **The page runs in a sandboxed frame** with scripts allowed and nothing else. It can't see the page around it or call its functions.
 2. **Its content policy blocks every address.** It can't load or send anything.
 3. **The page around it forbids frames from going anywhere.** Without this a spoke can still leak, by sending itself to another site with data in the address.
-4. **It asks by message.** The page around it accepts the four requests above, only from that frame, and adds the spoke's id itself. A spoke can't name another spoke.
-5. **The server checks again.** Every public function finds out who is calling and whether they may, on its first line, as Portfolio Standard 1 asks.
+4. **Video-call connections are removed, and no page can be made inside a spoke.** Content rules don't cover those connections, and a page inside would get them back. The browser checks every piece of HTML a spoke makes (Trusted Types). A browser that can't do this opens no spoke.
+5. **It asks by message.** The page around it accepts the four requests above, only from that frame, and adds the spoke's id itself. A spoke can't name another spoke.
+6. **The server checks again.** Every public function finds out who is calling and whether they may, on its first line, as Portfolio Standard 1 asks.
 
-**Tested 2026-12-29 in Chromium, not yet in Apps Script.** With no rules, a page in the frame reached an outside server. With 1 and 2, images, requests, forms and new windows were blocked, but the page could still send itself elsewhere. With 3 added, nothing got out.
+**Tested 2026-12-29 in Chromium, not yet in Apps Script.** With no rules, a page in the frame reached an outside server. With 1 and 2, images, requests, forms and new windows were blocked, but the page could still send itself elsewhere. With 3 added, all of those were blocked. A later test found that a video-call connection still got out, which is why 4 was added. The hostile spokes in the `drive-mothership` repo now try each of these, and nothing gets out.
 
 ## Living in the same account as KOS
 
@@ -200,7 +201,7 @@ The files from `gas/` stay canonical here and are copied by a script that fails 
 | Step | Done when |
 |---|---|
 | 0. **Prove the five unknowns** with throwaway code | In the school account: the box holds in a real Apps Script page; a Sheet it made can be read and written with `drive.file`, and a file it didn't make can't be opened; a call to any address but GitHub is blocked; a file is read from GitHub; a packet is written to it |
-| 1. The repo, with the floor checks and KOS's code checks | `npm run check` passes, CI is green, and a wider permission turns it red |
+| 1. The repo, with the floor checks and KOS's code checks. **Done 2026-12-29** | `npm run check` passes, CI is green, and a wider permission turns it red |
 | 2. Make and open a spoke | A new spoke opens from its own address, saves, and loads what it saved. An address, a long number and a formula are each handled as the guardrails say |
 | 3. Versions | A bad edit is undone in one click |
 | 4. Ask for a change | A request comes back as edits and is accepted; an answer with the wrong id is refused |
@@ -211,6 +212,8 @@ The files from `gas/` stay canonical here and are copied by a script that fails 
 Step 0 comes first because a failure there changes the design. If the box doesn't hold in Apps Script, spokes can't be free-form pages and become filled-in templates instead. If GitHub can't be reached, releases and packets travel as files on the laptop that does the push.
 
 Guardrails are built with the step they protect: private data, safe text, the banner and limits with 2, the scan with 3 and 4. Step 7 finishes the set.
+
+**Written ahead of their steps:** the box with its banner, and the rules for private data, safe text, the scan, sharing, limits, pause, what the AI sees and what a packet may hold. Each has a test. None is joined to Google yet, so steps 2 to 7 are still to do. The change log, the report and the weekly look at KOS's guardrails are not started.
 
 **After that, not before:** makers other than the owner, viewers, more than one page per spoke, spokes that write Docs or send mail.
 
@@ -229,7 +232,7 @@ Student data would also need KOS's kind of field-by-field record, a rule for how
 ## Owner steps, in order
 
 1. ~~Create the `drive-mothership` repo.~~ Done 2026-12-29: private, and Claude's GitHub App can reach it.
-2. Push step 0 with that repo's deploy tool and run its five checks in the KOS account. Its `step0` folder has the steps.
+2. From 2027-01-04: download a fresh ZIP, push step 0 with that repo's deploy tool and run its five checks in the KOS account. Its `step0` folder has the steps.
 
 ## Decisions still open
 

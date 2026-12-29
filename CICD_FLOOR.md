@@ -5,7 +5,8 @@ there. Mothership is the source of truth: the canonical copy of each floor
 artifact is **this repo's own working copy of it**. Copies are still made by
 hand; the distributor below is designed, not built.
 
-Scope: `Mothership` (hub), `KOS`, `TSO`, `ThinkOS-Server`, `Argoloth`.
+Scope: `Mothership` (hub), `KOS`, `TSO`, `ThinkOS-Server`, `Argoloth`,
+`drive-mothership`.
 `Tais` is archived and deliberately out of scope.
 
 ## Why a written floor at all
@@ -46,9 +47,10 @@ The engineering rules behind these are the Portfolio Standards in
 - **Pinned actions, linted before merge.** `actionlint` also runs on every
   pull request, not only in the weekly watchdog. Mothership, KOS and Argoloth
   do both, and so has TSO since TSO #2072, except for the one action in its
-  `call-hub.yml`.
-- **`npm run check` runs what CI runs.** Mothership, KOS, Argoloth and TSO have
-  it.
+  `call-hub.yml`. drive-mothership does the first; it has no watchdog (see
+  Exemptions).
+- **`npm run check` runs what CI runs.** Mothership, KOS, Argoloth, TSO and
+  drive-mothership have it.
 - **No job stays red.** A scheduled job that fails twice in a row is fixed,
   removed, or given a written exception with an owner and an end date.
 - **Pinned-issue alerting.** Anything that reports findings on a schedule
@@ -343,18 +345,18 @@ and TSO #2064 (swaps in the canonical copies, settings moved to
 `floor.json`), both merged 2026-10-31 with green CI, the link check run by lychee itself. Argoloth
 was already byte-identical on all seven floor files.
 
-| | Mothership | KOS | Argoloth | TSO | ThinkOS |
-|---|---|---|---|---|---|
-| 1 CodeQL | ✅ | ✅ | ⛔ | ✅ | ✅ |
-| 2 Dependabot | ✅ | ✅ | ✅ | ✅ | ✅ |
-| 3 watchdog | ✅ | ✅ | ✅ | ✅ | ❌ |
-| 4 tests in CI | ✅ | ✅ | ✅ | ✅ | ❌ |
-| 5 docs-check | ✅ | ✅ | ✅ | ✅ (TSO #2072) | ❌ |
-| 6 doc-currency | ✅ | pre-existing own | ✅ | pre-existing own | ❌ |
-| 7 doc-link-check | ✅ | ✅ (KOS #341) | ✅ | ✅ (TSO #2064) | non-canonical |
-| 8 doc-placeholder-check | ✅ | ✅ (KOS #341) | ✅ | ✅ (TSO #2064) | non-canonical |
-| 9 coverage-gaps | ✅ | pre-existing own | ✅ | ✅ | ❌ |
-| 10 secrets-doctor | ✅ | ✅ | ✅ | ✅ | PR #6, draft |
+| | Mothership | KOS | Argoloth | TSO | ThinkOS | drive-mothership |
+|---|---|---|---|---|---|---|
+| 1 CodeQL | ✅ | ✅ | ⛔ | ✅ | ✅ | ⛔ |
+| 2 Dependabot | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| 3 watchdog | ✅ | ✅ | ✅ | ✅ | ❌ | ⛔ |
+| 4 tests in CI | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ |
+| 5 docs-check | ✅ | ✅ | ✅ | ✅ (TSO #2072) | ❌ | ✅ (a test: every file in `app/` and `tools/` is in its README) |
+| 6 doc-currency | ✅ | pre-existing own | ✅ | pre-existing own | ❌ | ✅ |
+| 7 doc-link-check | ✅ | ✅ (KOS #341) | ✅ | ✅ (TSO #2064) | non-canonical | ✅ |
+| 8 doc-placeholder-check | ✅ | ✅ (KOS #341) | ✅ | ✅ (TSO #2064) | non-canonical | ✅ |
+| 9 coverage-gaps | ✅ | pre-existing own | ✅ | ✅ | ❌ | ✅ |
+| 10 secrets-doctor | ✅ | ✅ | ✅ | ✅ | PR #6, draft | ✅ |
 
 **The hub was not compliant, and that blocked everything.** A distributor
 can only distribute what it has, so bringing this repo to full compliance was
@@ -468,4 +470,15 @@ one-file `git checkout`, not a rebuild.
 
 Mothership by contrast is a public repo, which is why the identical check
 runs there for free. Nothing about this exemption generalizes to the other
-four repos; each private repo has to be checked on its own facts.
+repos; each private repo has to be checked on its own facts.
+
+### drive-mothership: check 1 (CodeQL) and check 3 (watchdog)
+
+**CodeQL: exempt for Argoloth's reason.** The repo is private and on the same
+account, whose plan has no code scanning for private repos. **Restore when** the
+repo is made public or the plan changes.
+
+**watchdog: exempt because it has nothing to watch.** It reports scheduled
+workflows whose last run failed, and this repo has none. Its other half,
+`actionlint`, runs on every pull request instead. **Restore with the first
+scheduled workflow,** in the same pull request.

@@ -1,6 +1,6 @@
 # Design: the hub's new home, and a notebook that keeps itself current
 
-**Status: proposed 2026-12-24; changed 2026-12-29 to use a Workspace Studio Flow instead of a Gemini API key.** The hub has not moved, and the notebook is not built.
+**Status: proposed 2026-12-24; changed 2026-12-29 to use a Workspace Studio Flow instead of a Gemini API key.** The hub has not moved, and nothing publishes by itself yet. **Since 2026-12-29 the notebooks' text can be built and uploaded by hand** (`npm run notebooks`, [`notebooks/README.md`](./notebooks/README.md)); Part 2 is what makes it follow each merge.
 
 The owner asked for two things:
 
@@ -86,7 +86,7 @@ KOS's `node run.js --hub latest` uses whichever account `clasp` is signed in to,
 merge to main  ->  the hub's timer sees it  ->  rewrites the Docs whose files changed  ->  NotebookLM
 ```
 
-- **Each repo describes its notebook in one data file,** `notebook.json` in its `.github` folder: the notebook's name, its guide, and which files go in which source. A pattern that matches no file is an error.
+- **Each repo describes its notebooks in one data file,** `notebook.json` in its `.github` folder: each notebook's guide, and which files go in which source. A pattern that matches no file is an error. This repo's is written, and `scripts/notebooks.mjs` reads it today.
 - **The hub asks GitHub for the file list of the newest commit.** GitHub gives every file a content hash, so each source's fingerprint costs no download. Only a source whose fingerprint changed is fetched and rewritten.
 - **A file list GitHub cut short is an error,** never a smaller notebook.
 - **The hub's own log commits change nothing here.** The files they touch are in no source.
@@ -107,26 +107,23 @@ Publishing proves the notebook matches the repo. It can't prove the repo is righ
 - **The guide holds what rarely changes:** what the repo is for, how its parts fit, and which source to trust. No counts, dates or status; those stay in the files that own them.
 - **The guide states who wins:** the code beats the docs, and a newer dated note beats an older one.
 - **History is labelled.** `lessons.md` and the handoff go into sources whose first line says older entries may be out of date.
-- **CI already checks** that cited files and functions exist (`scripts/doc-currency.mjs`). The pilot adds a check of the data file: every pattern matches, and the guide names every source.
+- **CI already checks** that cited files and functions exist (`scripts/doc-currency.mjs`). `scripts/dev-test-notebooks.mjs` checks the data file: every pattern matches, every file has a place, and each guide names every source.
 - **Before the first publish,** README.md's Flow passages are corrected. Done 2026-12-29: README.md no longer says what is live and points at the handoff for that.
 
 ### Mothership's sources
 
-Sizes measured on 2026-12-24. A Google Doc holds about 1 million characters, so nothing needs splitting.
+**Two notebooks, as in KOS (built 2026-12-29).** The first draft of this design had one. Code would crowd out the reasons in it, and answers get vaguer as a notebook grows.
 
-| Source | Holds | Characters |
+| Notebook | Sources | Characters |
 |---|---|---|
-| Guide | Written for the notebook | small |
-| Index and status | Generated | small |
-| Docs | README, North Star, the CI floor, the standards | 150,000 |
-| Handoff | `SESSION_HANDOFF.md`, labelled as a dated log | 72,000 |
-| Lessons | `lessons.md`, labelled as history | 117,000 |
-| Live hub code | `gas/` | 165,000 |
-| Vercel code, not deployed | `api/`, `lib/` | 131,000 |
-| Tools, workflows and dashboard | `scripts/` without tests, `.github/`, `dashboard/` | 327,000 |
-| Tests | `scripts/dev-test-*` and their harness | 586,000 |
+| Context | Guide, index, purpose and standards, how the system works, Drive Mothership, where the work stands, history | about 410,000 |
+| Codebase | Guide, index, documents, history, the live hub, the Vercel version, the dashboard, tools, two of tests, `drive-mothership` | about 1.8 million |
 
-Left out: `setup_hub.py`, which repeats other files (194,000), usage and decision logs, and lockfiles. `gas/` and `api/` are kept apart because they are near twins and only `gas/` is live.
+A Google Doc holds about 1 million characters. The largest source is under 400,000, so nothing needs splitting.
+
+Left out of the codebase notebook: `setup_hub.py`, which repeats other files, usage and decision logs, lockfiles, images and the license. `gas/` and `api/` are kept apart because they are near twins and only `gas/` is live.
+
+`drive-mothership` is private. A hub that publishes it needs a token that can read it, and its notebook is never shared wider than the owner.
 
 ### The new permission
 
