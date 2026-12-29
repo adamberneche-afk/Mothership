@@ -4,6 +4,8 @@
 //
 // Usage: node scripts/dev-test-smoke-test.mjs
 
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { checkHealth, checkHealthWithRetry } from './smoke-test.js';
 
 let failures = 0;
@@ -158,7 +160,15 @@ async function testRetryGivesUpAfterMaxAttempts() {
   check('slept between attempts, not after the last one (2 sleeps for 3 attempts)', sleptCalls === 2);
 }
 
+// On Windows it used to exit 0 without looking at anything.
+function testRunsAsAScript() {
+  console.log('run directly with no address, it says how to use it and fails');
+  const r = spawnSync(process.execPath, [fileURLToPath(new URL('./smoke-test.js', import.meta.url))], { encoding: 'utf8' });
+  check('usage, and exit 1', r.status === 1 && /Usage: node scripts\/smoke-test\.js/.test(r.stderr));
+}
+
 async function main() {
+  testRunsAsAScript();
   await testHealthyResponseIsOk();
   await testNon2xxIsUnhealthy();
   await testMalformedJsonIsUnhealthy();

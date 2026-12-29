@@ -15,6 +15,7 @@
 import fs from 'fs';
 import path from 'path';
 import { execFileSync } from 'child_process';
+import { isMainModule } from './install-hub-triggers.mjs';
 
 export const MARKER_FILE = 'gas/deploy_version_marker.js';
 export const MARKER_CONSTANT = 'DEPLOY_VERSION_SHA';
@@ -41,7 +42,7 @@ export function stamp({ cwd = process.cwd(), markerFile = MARKER_FILE, markerCon
   return { file: markerFile, sha };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isMainModule(import.meta.url, process.argv[1])) {
   try {
     const result = stamp();
     console.log(`Stamped ${result.file} with HEAD (${result.sha}).`);

@@ -20,6 +20,7 @@
 // Exit code 1 on a git error or if gas/ has no commit history at all.
 
 import { execFileSync } from 'child_process';
+import { isMainModule } from './install-hub-triggers.mjs';
 
 // Every file clasp actually pushes as gas/'s live Apps Script project -
 // explicit, not a glob over gas/*, so a new non-deployed file dropped into
@@ -84,7 +85,7 @@ export function expectedDeployMarker({ files = GAS_PROJECT_FILES, cwd = process.
   return { sha, committedAt, subject, files: existing };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isMainModule(import.meta.url, process.argv[1])) {
   try {
     const result = expectedDeployMarker();
     console.log(JSON.stringify(result, null, 2));

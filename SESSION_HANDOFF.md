@@ -72,6 +72,12 @@ Written for whoever (human or a fresh Claude Code session) picks this up next. R
 > - **Next is the owner's:** pick the account and the key, then "Owner steps, in order" in [`NOTEBOOK_PILOT_DESIGN.md`](./NOTEBOOK_PILOT_DESIGN.md).
 > - The review harvest is now installed at every 30 minutes, not 5. A trigger already installed keeps its old schedule.
 > - The hub's report at 05:59 UTC on 12-29 still gave marker `66a06fa`.
+>
+> **Update (2026-12-29, later): borrowed from Argoloth's new pipeline.** #113 is merged, not deployed.
+> - **The hub's Gemini call no longer sends `temperature`,** which Google says later models will refuse. A refusal that hits every call now stops the run instead of using up each row's three attempts.
+> - **Creating the new project inside `gas/` would have wiped the web app settings.** README and the design now say to create it in an empty folder.
+> - `npm run lint` reads `gas/` as one program, and the scripts the owner runs are tested on Windows. The smoke test and the version stamp did nothing there until now.
+> - **Left:** `doc-currency`, `coverage-gaps` and `secrets-doctor` also do nothing on Windows. They are floor files, so the fix goes to every spoke at once. Also worth taking from Argoloth: tests for two runs at once, and a one-click setup that carries on after a timeout.
 
 ---
 

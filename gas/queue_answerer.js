@@ -17,10 +17,11 @@
 //   setup  (bad key, wrong model or address): no row's fault. The run stops,
 //          the rows wait, and the execution fails so the owner is told.
 //   limit  (429): the run stops and the rows wait for the next one.
-//   outage (5xx, no connection): the row waits. It counts as an attempt only
-//          if the model answered another row in the same run, which shows
-//          the trouble is this row's.
-//   row    (refused prompt; empty, cut-off or non-JSON answer): one attempt.
+//   outage (5xx, no connection) or refused (any other 4xx): could be either,
+//          so one tiny prompt is sent to find out. If the model answers it,
+//          the trouble is this row's: one attempt. If not, the run stops
+//          and the rows wait, as for a limit (outage) or for setup (refused).
+//   row    (empty, cut-off or non-JSON answer): one attempt.
 // Attempts are kept in ReadyStatus: READY, RETRY_1, RETRY_2, then
 // ERROR_NO_ANSWER, which fails the execution once. Typing READY there tries
 // again. flow_monitor.js emails the owner if rows go overdue.
@@ -29,6 +30,7 @@ const ANSWER_MAX_ATTEMPTS = 3;
 // Apps Script stops a run at 6 minutes, and the harvest needs its share.
 const ANSWER_MAX_ROWS_PER_RUN = 10;
 const ANSWER_START_BUDGET_MS = 2 * 60 * 1000;
+const MODEL_CHECK_PROMPT = 'Respond with ONLY this JSON: {"ok": true}';
 const QUEUE_ANSWERER_STATUS_KEY = 'QUEUE_ANSWERER_STATUS';
 
 // Functions, not consts: the column maps live in review_queue.js, which
@@ -89,8 +91,9 @@ function askModel_(prompt, config, httpFetch) {
       headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
       payload: JSON.stringify({
         model: String(config.aiModel).trim(),
-        messages: [{ role: 'user', content: prompt }],
-        temperature: 0.1
+        // No temperature, top_p or top_k: current Gemini models ignore them,
+        // and Google says later ones will refuse the whole call.
+        messages: [{ role: 'user', content: prompt }]
       }),
       muteHttpExceptions: true
     });
@@ -107,7 +110,7 @@ function askModel_(prompt, config, httpFetch) {
     if (status >= 500) return { ok: false, kind: 'outage', detail };
     // Gemini reports a bad key as a 400, not a 401.
     if ([401, 402, 403, 404].indexOf(status) !== -1 || /api key/i.test(message)) return { ok: false, kind: 'setup', detail };
-    return { ok: false, kind: 'row', detail };
+    return { ok: false, kind: 'refused', detail };
   }
 
   let choice;
@@ -130,6 +133,14 @@ function askModel_(prompt, config, httpFetch) {
   return { ok: true, text };
 }
 
+// Whose fault a failed call was: 'row', or why the run has to stop.
+function blameFor_(result, ask) {
+  if (result.kind !== 'refused' && result.kind !== 'outage') return result.kind;
+  const probe = ask(MODEL_CHECK_PROMPT);
+  if (probe.ok || probe.kind === 'row') return 'row';
+  return probe.kind === 'refused' ? 'setup' : probe.kind;
+}
+
 // The testable core, for one tab. ask(prompt) is askModel_ with its
 // settings. Returns { answered, retrying, gaveUp, waiting, stopped }, where
 // stopped is '' or why the run ended early.
@@ -138,9 +149,7 @@ function answerWaitingRows_(sheet, queue, ask, nowMs) {
   const startedAt = clock();
   const data = sheet.getDataRange().getValues();
   const report = { answered: 0, retrying: 0, gaveUp: 0, waiting: 0, stopped: '', lastError: '' };
-  const outages = [];
-  let calls = 0;
-  let outagesInARow = 0;
+  let asked = 0;
 
   const recordAttempt = (rowNum, attempts, detail) => {
     const next = attempts + 1;
@@ -154,12 +163,12 @@ function answerWaitingRows_(sheet, queue, ask, nowMs) {
     const attempts = answerAttempts_(String(data[i][queue.statusCol] || '').trim());
     // The canary answers its own row; a fixture is for testing a Flow.
     if (attempts === null || queue.rowKind(data[i]) !== 'real') continue;
-    if (report.stopped || calls >= ANSWER_MAX_ROWS_PER_RUN || clock() - startedAt > ANSWER_START_BUDGET_MS) {
+    if (report.stopped || asked >= ANSWER_MAX_ROWS_PER_RUN || clock() - startedAt > ANSWER_START_BUDGET_MS) {
       report.waiting++;
       continue;
     }
     const rowNum = i + 1;
-    calls++;
+    asked++;
     const result = ask(String(data[i][queue.promptCol] || ''));
     if (result.ok) {
       try {
@@ -168,7 +177,6 @@ function answerWaitingRows_(sheet, queue, ask, nowMs) {
         sheet.getRange(rowNum, queue.statusCol + 1).setValue('EVALUATED');
         SpreadsheetApp.flush();
         report.answered++;
-        outagesInARow = 0;
         continue;
       } catch (e) {
         // A cell holds 50,000 characters.
@@ -177,23 +185,14 @@ function answerWaitingRows_(sheet, queue, ask, nowMs) {
       }
     }
     report.lastError = result.detail;
-    if (result.kind === 'row') {
+    const blame = blameFor_(result, ask);
+    if (blame === 'row') {
       recordAttempt(rowNum, attempts, result.detail);
-      outagesInARow = 0;
-    } else if (result.kind === 'outage') {
-      outages.push({ rowNum, attempts, detail: result.detail });
-      outagesInARow++;
-      if (outagesInARow >= 2) report.stopped = 'outage';
     } else {
-      report.stopped = result.kind;
+      report.stopped = blame;
       report.waiting++;
     }
   }
-
-  outages.forEach((o) => {
-    if (report.answered > 0) recordAttempt(o.rowNum, o.attempts, o.detail);
-    else report.waiting++;
-  });
   return report;
 }
 
@@ -257,7 +256,7 @@ function runQueueAnswererCheckNow() {
   const problem = modelSettingsProblem_(config);
   const result = problem
     ? { ok: false, kind: 'setup', detail: problem.replace('HUB_ANSWERS_QUEUE is true but ', '') }
-    : askModel_('Respond with ONLY this JSON: {"ok": true}', config, UrlFetchApp.fetch);
+    : askModel_(MODEL_CHECK_PROMPT, config, UrlFetchApp.fetch);
   Logger.log(`[QueueAnswerer] The model ${result.ok ? 'answered: ' + result.text : `did not answer (${result.kind}): ${result.detail}`}`);
   Logger.log(`[QueueAnswerer] HUB_ANSWERS_QUEUE is ${config.hubAnswersQueue ? 'on: the hub answers the queue' : 'off: a Workspace Flow has to answer the queue'}.`);
   Logger.log(`[QueueAnswerer] Last runs: ${JSON.stringify(readAnswererStatus_(props))}`);

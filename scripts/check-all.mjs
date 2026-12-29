@@ -21,6 +21,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 export const CI_STEPS = {
   'ci.yml: Install dependencies': { ciOnly: 'setup; run npm ci yourself' },
+  'ci.yml: Lint gas/ as the one program it becomes': { step: 'lint' },
   'ci.yml: Run local mock-harness test suite': { step: 'tests' },
   'ci.yml: Verify the installer scripts still compile': { step: 'installer scripts compile' },
   "ci.yml: Verify the installer-copy sync tool's escaping round-trips": { step: 'installer sync self-test' },
@@ -34,6 +35,8 @@ export const CI_STEPS = {
   'doc-placeholder-check.yml: Grep for unedited template/placeholder markers': { step: 'doc-placeholder-check' },
   'doc-link-check.yml: Read exclude paths from the floor config': { ciOnly: 'setup for the link check' },
   'doc-link-check.yml: Check for broken relative links in Markdown': { ciOnly: 'doc-link-check needs lychee, which CI downloads' },
+  'owner-scripts-windows.yml: Install dependencies': { ciOnly: 'setup; run npm ci yourself' },
+  'owner-scripts-windows.yml: Test the scripts the owner runs': { step: 'tests' },
   'codeql.yml: Initialize CodeQL': { ciOnly: 'CodeQL runs on GitHub' },
   'codeql.yml: Run manual build steps': { ciOnly: 'unused CodeQL template step' },
   'codeql.yml: Perform CodeQL Analysis': { ciOnly: 'CodeQL runs on GitHub' }
@@ -93,6 +96,14 @@ function bashStep(name, file, stepName, { needs = [], env = {} } = {}) {
   return { name, cmd: ['bash', '-c', workflowRunBlock(file, stepName)], env };
 }
 
+// These compare `file://${argv[1]}` with their own URL, which never matches on
+// Windows: they would exit 0 having checked nothing. They are copied into
+// every spoke unchanged, so the fix has to go to all of them together.
+function floorStep(name, ...args) {
+  if (process.platform === 'win32') return { name, skip: 'does nothing on Windows yet; CI runs it' };
+  return { name, cmd: ['node', ...args] };
+}
+
 function docsCheckStep() {
   const base = git('merge-base', 'origin/main', 'HEAD');
   if (!base) return { name: 'docs-check', skip: 'no origin/main to compare with' };
@@ -105,10 +116,12 @@ export function buildSteps({ fast = false } = {}) {
   const py = python();
   const pyStep = (name, ...args) => (py ? { name, cmd: [...py, ...args] } : { name, skip: 'Python 3 is not installed' });
   const actionlint = ['actionlint', './actionlint'].find((c) => works(join(c.startsWith('.') ? ROOT : '', c), ['-version']));
+  const eslint = join('node_modules', 'eslint', 'bin', 'eslint.js');
   const steps = [
-    { name: 'doc-currency', cmd: ['node', 'scripts/doc-currency.mjs'] },
-    { name: 'coverage-gaps', cmd: ['node', 'scripts/coverage-gaps.mjs'] },
-    { name: 'secrets-doctor', cmd: ['node', 'scripts/secrets-doctor.mjs', '--check'] },
+    floorStep('doc-currency', 'scripts/doc-currency.mjs'),
+    floorStep('coverage-gaps', 'scripts/coverage-gaps.mjs'),
+    floorStep('secrets-doctor', 'scripts/secrets-doctor.mjs', '--check'),
+    existsSync(join(ROOT, eslint)) ? { name: 'lint', cmd: ['node', eslint, 'gas'] } : { name: 'lint', skip: 'ESLint is not installed; run npm ci' },
     bashStep('doc-placeholder-check', 'doc-placeholder-check.yml', 'Grep for unedited template/placeholder markers', { needs: ['jq'] }),
     docsCheckStep(),
     actionlint ? { name: 'actionlint', cmd: [actionlint] } : { name: 'actionlint', skip: 'not installed; CI downloads it' },

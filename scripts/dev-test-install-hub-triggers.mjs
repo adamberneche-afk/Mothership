@@ -7,7 +7,8 @@
 import { loadGasGlobals } from './gas-test-harness.mjs';
 import { makeFakeLogger } from './gas-sheet-fakes.mjs';
 import { installHubTriggers as callHub, isMainModule } from './install-hub-triggers.mjs';
-import { pathToFileURL as toUrl } from 'node:url';
+import { fileURLToPath, pathToFileURL as toUrl } from 'node:url';
+import { join, relative } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 let failures = 0;
@@ -140,11 +141,10 @@ async function testCallerFailures() {
 
 function testRunsAsAScript() {
   console.log('the script runs when node is asked to run it, by any spelling of its path');
-  const self = new URL('./install-hub-triggers.mjs', import.meta.url);
-  const abs = decodeURIComponent(self.pathname);
+  const abs = fileURLToPath(new URL('./install-hub-triggers.mjs', import.meta.url));
   check('an absolute path matches', isMainModule(toUrl(abs).href, abs));
-  check('a relative path matches', isMainModule(toUrl(abs).href, 'scripts/install-hub-triggers.mjs') ===
-    (process.cwd() + '/scripts/install-hub-triggers.mjs' === abs));
+  check('a relative path matches', isMainModule(toUrl(abs).href, relative(process.cwd(), abs)));
+  check('another file\'s relative path does not', !isMainModule(toUrl(abs).href, join('scripts', 'other.mjs')));
   check('an import (another argv[1]) does not', !isMainModule(toUrl(abs).href, '/elsewhere/run.js'));
   check('no argv[1] does not', !isMainModule(toUrl(abs).href, undefined));
   // End to end: run it with no URL. It must reach the caller and fail loudly,

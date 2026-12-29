@@ -22,6 +22,7 @@ import { execFileSync } from 'child_process';
 import { mkdtempSync, writeFileSync, mkdirSync, rmSync, readFileSync, readdirSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { fileURLToPath } from 'url';
 
 let failures = 0;
 function check(name, condition) {
@@ -323,7 +324,24 @@ function testEveryDeployedFileIsTracked() {
   check(`none missing (${missing.join(', ') || 'ok'})`, deployed.length > 5 && missing.length === 0);
 }
 
+// On Windows both used to exit 0 having done nothing.
+function testBothRunAsScripts() {
+  console.log('the stamp and the expected marker do their job when run directly');
+  const dir = makeScratchRepo();
+  const run = (name) => execFileSync(process.execPath, [fileURLToPath(new URL(`./${name}`, import.meta.url))], { cwd: dir, encoding: 'utf8' });
+  try {
+    const sha = commitFile(dir, MARKER_FILE, `const ${MARKER_CONSTANT} = '${'0'.repeat(40)}';\n`, 'marker');
+    const stamped = run('deploy-drift-stamp.js');
+    check('the marker file holds HEAD', stamped.includes(sha) && readFileSync(join(dir, MARKER_FILE), 'utf8').includes(sha));
+    const code = commitFile(dir, 'gas/Code.js', 'v1', 'code');
+    check('the expected marker is the last code commit', JSON.parse(run('deploy-drift-expected-marker.js')).sha === code);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 async function main() {
+  testBothRunAsScripts();
   testEveryDeployedFileIsTracked();
   testExpectedMarkerAgreesWithAnIndependentGitLog();
   testExpectedMarkerPicksTheMostRecentCommitAcrossMultipleFiles();
