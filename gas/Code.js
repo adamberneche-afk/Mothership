@@ -108,17 +108,17 @@ function doPost(e) {
 // (a missing DRY_RUN_MODE still means dry-run, handled inside
 // processRequest_/runRecursiveLearning_ exactly as before).
 //
-// AI_API_KEY/AI_MODEL/AI_BASE_URL are read here but no longer required for
-// the actual review/proposal pipeline - see review_queue.js's header
-// comment. They're kept in config (and in settings.js's settable-keys
-// list) only because a future direct-call fallback mode may want them
-// again; nothing on the QUEUE_SHEET_ID path reads them today.
+// AI_API_KEY/AI_MODEL/AI_BASE_URL are used only when HUB_ANSWERS_QUEUE is
+// "true" (queue_answerer.js); otherwise a Workspace Flow answers the queue.
 function loadConfig_() {
   const props = PropertiesService.getScriptProperties();
   return {
     aiApiKey: props.getProperty('AI_API_KEY'),
     aiModel: props.getProperty('AI_MODEL'),
     aiBaseUrl: props.getProperty('AI_BASE_URL'),
+    // Whether the hub answers its own queue (queue_answerer.js) or leaves
+    // it to a Workspace Flow.
+    hubAnswersQueue: String(props.getProperty('HUB_ANSWERS_QUEUE') || '').trim().toLowerCase() === 'true',
     globalGithubToken: props.getProperty('GLOBAL_GITHUB_TOKEN'),
     dryRunMode: props.getProperty('DRY_RUN_MODE'),
     rateCapPerRepoPerDay: props.getProperty('RATE_CAP_PER_REPO_PER_DAY'),

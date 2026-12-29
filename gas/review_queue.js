@@ -41,6 +41,9 @@
 //      their own files, just moved to run once a real answer exists,
 //      instead of inline in the same HTTP request that queued it.
 //
+// Where an API key is allowed, queue_answerer.js can take the Flow's place
+// in step 2 (Script Property HUB_ANSWERS_QUEUE); steps 1 and 3 are the same.
+//
 // A caller's HTTP response is now "Queued", not a real review outcome -
 // the actual result (an issue filed, a decision logged, a PR opened)
 // surfaces later, once harvested. call-hub.yml's own run just shows
@@ -68,7 +71,8 @@ const RQ = {
   MODE: 3,
   COMMIT_SHA: 4,
   READY_STATUS: 5,        // READY -> EVALUATED -> HARVESTED
-                           // (or ERROR_EMPTY_OUTPUT / ERROR_HARVEST_FAILED)
+                           // (or ERROR_EMPTY_OUTPUT / ERROR_HARVEST_FAILED; and
+                           // RETRY_<n> / ERROR_NO_ANSWER from queue_answerer.js)
   PROMPT_TEXT: 6,          // written by processRequest_(); Studio's Extract
                            // step reads this via @trigger.PromptText
   GEMINI_FULL_OUTPUT: 7    // written by the Studio Flow's own Ask Gemini step
@@ -281,6 +285,7 @@ function emptyLivenessReport_() {
     oldestReadyMins: 0,
     stuckAtReady: 0,     // has an answer, but ReadyStatus never reached EVALUATED
     emptyOutput: 0,      // marked done with nothing in the output column
+    gaveUp: 0,           // the hub's own attempts ran out (ERROR_NO_ANSWER, queue_answerer.js)
     harvestFailed: 0,    // answered, but the hub failed to process it (ERROR_HARVEST_FAILED)
     unreadableTime: 0,   // unanswered rows whose Timestamp isn't a date
     overdue: 0,          // unanswered past FLOW_OVERDUE_MINS, with no answer to any later row
@@ -307,10 +312,11 @@ function learningRowKind_(row) {
 function livenessRowState_(status, hasOutput) {
   if (status === 'ERROR_HARVEST_FAILED') return 'harvestFailed';
   if (status === 'ERROR_EMPTY_OUTPUT') return 'emptyOutput';
+  if (status === 'ERROR_NO_ANSWER') return 'gaveUp';
   if (status === 'HARVESTED') return 'answered';
   if (status === 'EVALUATED') return hasOutput ? 'answered' : 'emptyOutput';
   if (hasOutput) return 'stuckAtReady';
-  return status === 'READY' ? 'ready' : 'ignored';
+  return status === 'READY' || /^RETRY_\d+$/.test(status) ? 'ready' : 'ignored';
 }
 
 // Rows are appended, so sheet order is queue order: a row below another was
@@ -600,7 +606,7 @@ function runLearningQueueCanary_(deps) {
 // DI-taking functions themselves.
 
 // One harvest at a time. A harvest reads the EVALUATED rows, files each
-// one's issue or PR, then marks the row; two overlapping runs (the 5-minute
+// one's issue or PR, then marks the row; two overlapping runs (the
 // trigger and a run from the editor) would both read a row before either
 // marked it, and file it twice. It takes the user lock, not the script lock
 // the poller holds: every trigger and editor run here is the owner, so the
@@ -625,7 +631,8 @@ function runHarvestReviewResults(e) {
   config.scriptProperties = PropertiesService.getScriptProperties();
   const githubFactory = (token) => makeGithubClient(UrlFetchApp.fetch, token);
   const hubGithub = makeGithubClient(UrlFetchApp.fetch, config.globalGithubToken);
-  withHarvestLock_('[ReviewQueue]', () => harvestReviewResults_({ githubFactory, hubGithub, base64Encode, base64Decode, config }));
+  withHarvestLock_('[ReviewQueue]', () => answerThenHarvest_(QUEUE_TAB_REVIEW, config,
+    () => harvestReviewResults_({ githubFactory, hubGithub, base64Encode, base64Decode, config })));
 }
 
 function runHarvestLearningResults(e) {
@@ -634,7 +641,8 @@ function runHarvestLearningResults(e) {
   config.scriptProperties = PropertiesService.getScriptProperties();
   const githubFactory = (token) => makeGithubClient(UrlFetchApp.fetch, token);
   const hubGithub = makeGithubClient(UrlFetchApp.fetch, config.globalGithubToken);
-  withHarvestLock_('[LearningQueue]', () => harvestLearningResults_({ githubFactory, hubGithub, base64Encode, base64Decode, config }));
+  withHarvestLock_('[LearningQueue]', () => answerThenHarvest_(QUEUE_TAB_LEARNING, config,
+    () => harvestLearningResults_({ githubFactory, hubGithub, base64Encode, base64Decode, config })));
 }
 
 // Manual admin actions - run once from the Apps Script IDE's function
@@ -670,21 +678,24 @@ function runLearningQueueCanaryNow() {
 // (2026-11-02) came back as an empty execution log for exactly that reason.
 // These wrappers load the config the way the binding check does and log a
 // sentence a person can act on, not just the raw counts.
-function describeLiveness_(report, queueConfigured) {
+// hubAnswers: the hub answers the queue itself (queue_answerer.js), so there
+// is no Flow to name.
+function describeLiveness_(report, queueConfigured, hubAnswers) {
   if (!queueConfigured) return 'No queue spreadsheet: QUEUE_SHEET_ID is not set, so there is nothing to check yet.';
   const waiting = report.ready + ' waiting' + (report.ready ? ' (oldest ' + report.oldestReadyMins + ' min)' : '');
   const parts = [];
   if (report.overdue > 0 && report.everAnswered) {
-    parts.push('The Flow has stopped answering: ' + report.overdue + ' row(s) queued since its last answer are overdue; ' + waiting + '.');
+    parts.push((hubAnswers ? 'The hub' : 'The Flow') + ' has stopped answering: ' + report.overdue + ' row(s) queued since its last answer are overdue; ' + waiting + '.');
   } else if (report.everAnswered) {
-    parts.push('A Flow has answered: ' + report.answered + ' answered row(s), ' + waiting + '.');
+    parts.push((hubAnswers ? 'The queue is being answered: ' : 'A Flow has answered: ') + report.answered + ' answered row(s), ' + waiting + '.');
   } else if (report.ready > 0) {
-    parts.push('No Flow has answered yet: ' + report.ready + ' row(s) waiting, oldest ' + report.oldestReadyMins + ' min.');
-  } else if (report.stuckAtReady + report.emptyOutput === 0) {
+    parts.push((hubAnswers ? 'Nothing has been answered yet: ' : 'No Flow has answered yet: ') + report.ready + ' row(s) waiting, oldest ' + report.oldestReadyMins + ' min.');
+  } else if (report.stuckAtReady + report.emptyOutput + report.gaveUp === 0) {
     parts.push('The queue is empty: nothing waiting and nothing answered.');
   }
   if (report.stuckAtReady > 0) parts.push(report.stuckAtReady + ' row(s) have an answer but ReadyStatus is not EVALUATED - the Flow\'s update step must set both on the same row.');
   if (report.emptyOutput > 0) parts.push(report.emptyOutput + ' row(s) were marked done with no answer in GeminiFullOutput.');
+  if (report.gaveUp > 0) parts.push(report.gaveUp + ' row(s) got no usable answer in ' + ANSWER_MAX_ATTEMPTS + ' attempts (ERROR_NO_ANSWER); type READY there to try again.');
   if (report.harvestFailed > 0) parts.push(report.harvestFailed + ' answer(s) could not be processed by the hub (ERROR_HARVEST_FAILED); see the harvest run\'s log.');
   if (report.missed > 0) parts.push(report.missed + ' older row(s) were never answered, though later ones were.');
   if (report.unreadableTime > 0) parts.push(report.unreadableTime + ' unanswered row(s) have an unreadable Timestamp and count as overdue or missed.');
@@ -699,7 +710,7 @@ function runReviewQueueLivenessNow() {
   // Checked here rather than left to openQueueSpreadsheet_, which would
   // create a new spreadsheet: a check should not change what it checks.
   const report = config.queueSheetId ? checkReviewQueueLiveness_(config) : emptyLivenessReport_();
-  Logger.log('[ReviewQueue] Liveness: ' + describeLiveness_(report, !!config.queueSheetId) + ' ' + JSON.stringify(report));
+  Logger.log('[ReviewQueue] Liveness: ' + describeLiveness_(report, !!config.queueSheetId, config.hubAnswersQueue) + ' ' + JSON.stringify(report));
   return report;
 }
 
@@ -710,7 +721,7 @@ function runLearningQueueLivenessNow() {
   // Checked here rather than left to openQueueSpreadsheet_, which would
   // create a new spreadsheet: a check should not change what it checks.
   const report = config.queueSheetId ? checkLearningQueueLiveness_(config) : emptyLivenessReport_();
-  Logger.log('[LearningQueue] Liveness: ' + describeLiveness_(report, !!config.queueSheetId) + ' ' + JSON.stringify(report));
+  Logger.log('[LearningQueue] Liveness: ' + describeLiveness_(report, !!config.queueSheetId, config.hubAnswersQueue) + ' ' + JSON.stringify(report));
   return report;
 }
 
@@ -767,13 +778,13 @@ function installReviewQueueTriggers() {
 function installReviewQueueTriggers_() {
   const existing = ScriptApp.getProjectTriggers().map((t) => t.getHandlerFunction());
   if (existing.indexOf('runHarvestReviewResults') === -1) {
-    ScriptApp.newTrigger('runHarvestReviewResults').timeBased().everyMinutes(5).create();
-    Logger.log('[ReviewQueue] Installed runHarvestReviewResults - every 5 minutes.');
+    // Nobody waits on a review, and a consumer Google account is reported to
+    // get about 90 minutes of trigger time a day, so not more often. A
+    // trigger that already exists keeps its own schedule.
+    ScriptApp.newTrigger('runHarvestReviewResults').timeBased().everyMinutes(30).create();
+    Logger.log('[ReviewQueue] Installed runHarvestReviewResults - every 30 minutes.');
   }
   if (existing.indexOf('runHarvestLearningResults') === -1) {
-    // recursive_learning runs monthly - no need for the review queue's
-    // faster cadence, but still fast enough that a same-day answer from
-    // the Flow doesn't sit for weeks before being harvested.
     ScriptApp.newTrigger('runHarvestLearningResults').timeBased().everyMinutes(30).create();
     Logger.log('[ReviewQueue] Installed runHarvestLearningResults - every 30 minutes.');
   }

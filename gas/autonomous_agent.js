@@ -621,8 +621,8 @@ function processRequest_(reqBody, {
     body: {
       status: 'Queued',
       reason: queued.alreadyQueued
-        ? 'Already queued, waiting on the Studio Flow to answer this row'
-        : 'Queued for native Workspace inference - a human-built Studio Flow answers ReviewQueue rows on its own schedule; harvestReviewResults_() files the decision once one exists',
+        ? 'Already queued, waiting for an answer'
+        : 'Queued for an answer; harvestReviewResults_() files the decision once one exists',
       dryRun
     }
   };

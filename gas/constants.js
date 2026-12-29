@@ -37,6 +37,12 @@ function secretsEqual_(supplied, expected) {
   return diff === 0;
 }
 
+// AI_BASE_URL joined to a path. Google's docs show the base URL with a
+// trailing slash, and "//chat/completions" is a bare 404 there.
+function aiUrl_(baseUrl, path) {
+  return String(baseUrl).trim().replace(/\/+$/, '') + path;
+}
+
 // Names the setting an operator has to fill in for a callerKeyRef, for a
 // refusal message: "env:DEFAULT_TENANT_CALLER_KEY" -> that Script Property.
 // Names only, never values.
