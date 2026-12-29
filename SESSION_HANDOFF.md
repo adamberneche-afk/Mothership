@@ -94,7 +94,7 @@ Written for whoever (human or a fresh Claude Code session) picks this up next. R
 > - **This table was wrong about KOS for eight weeks.** Items 18 and 22 to 26, one of them a High, were fixed by KOS #342 to #347 on 10-31, the day most were filed. The weekly sweep found it, but its pushes here are refused, so nobody saw it (item 43). Each was re-read in KOS's code before being closed below.
 > - **README no longer says what is live.** It kept its own copies of the status, and they went stale: that no Flow was built, that spokes call the hub, that registering a spoke is optional. Status belongs in this file only.
 > - **`CICD_FLOOR.md` described a distributor that was never built.** It now says so (item 17).
-> - **Owner, TSO:** the weekly scheduled task "tais-rag expiry guard" still warns every Monday about a database deleted in November. Turn it off, unless TSO gets a new database (item 37).
+> - **TSO:** the weekly scheduled task "tais-rag expiry guard" warned every Monday about a database deleted in November. Turned off 2026-12-29, not deleted; if TSO gets a new database (item 37), its dates must be changed before it is turned back on.
 
 ---
 
