@@ -17,7 +17,7 @@
 
 import { expectedDeployMarker, GAS_PROJECT_FILES } from './deploy-drift-expected-marker.js';
 import { stamp, MARKER_FILE, MARKER_CONSTANT } from './deploy-drift-stamp.js';
-import { evaluateReport, buildDriftIssueBody, publishDriftStatus } from './deploy-drift.js';
+import { evaluateReport, buildDriftIssueBody, publishDriftStatus, commitContains, committedMarker, jobFails } from './deploy-drift.js';
 import { execFileSync } from 'child_process';
 import { mkdtempSync, writeFileSync, mkdirSync, rmSync, readFileSync, readdirSync } from 'fs';
 import { tmpdir } from 'os';
@@ -174,41 +174,95 @@ function testStampThrowsAHelpfulErrorWhenTheConstantIsMissing() {
 const REAL_SHA = 'a'.repeat(40);
 const OTHER_SHA = 'b'.repeat(40);
 
-function fakeExpectedMarkerFn(sha) {
-  return () => (sha ? { sha, committedAt: '2026-01-01T00:00:00Z', subject: 'a real commit' } : { sha: null });
+// main, oldest first: LIVE, then gas/'s latest change (REAL_SHA), then LATER (HEAD).
+const LIVE = 'c'.repeat(40);
+const LATER = 'd'.repeat(40);
+const ORDER = [LIVE, REAL_SHA, LATER];
+const onMain = (inner, outer) => ORDER.includes(inner) && ORDER.indexOf(inner) <= (outer === 'HEAD' ? 2 : ORDER.indexOf(outer));
+
+function asking(sha, marker = sha) {
+  return {
+    expectedMarkerFn: () => (sha ? { sha, committedAt: '2026-01-01T00:00:00Z', subject: 'a real commit' } : { sha: null }),
+    containsFn: onMain,
+    committedMarkerFn: () => marker
+  };
 }
 
 function testEvaluateReportRejectsAMalformedSha() {
   console.log('evaluateReport rejects a reported sha that is not a 40-char hex string, before ever consulting git');
-  const result = evaluateReport({ reportedSha: 'not-a-real-sha', reportedAt: 'now' }, fakeExpectedMarkerFn(REAL_SHA));
+  const result = evaluateReport({ reportedSha: 'not-a-real-sha', reportedAt: 'now' }, asking(REAL_SHA));
   check('status is invalid', result.status === 'invalid');
   check('reason names the malformed sha', result.reason.includes('not-a-real-sha'));
 }
 
 function testEvaluateReportRejectsAnEmptySha() {
   console.log('evaluateReport rejects an empty/missing reported sha');
-  const result = evaluateReport({ reportedSha: '', reportedAt: 'now' }, fakeExpectedMarkerFn(REAL_SHA));
+  const result = evaluateReport({ reportedSha: '', reportedAt: 'now' }, asking(REAL_SHA));
   check('status is invalid', result.status === 'invalid');
 }
 
 function testEvaluateReportHandlesNoGitHistoryForTrackedFiles() {
   console.log('evaluateReport reports invalid (not a crash) when git has no history at all for the tracked files');
-  const result = evaluateReport({ reportedSha: REAL_SHA, reportedAt: 'now' }, fakeExpectedMarkerFn(null));
+  const result = evaluateReport({ reportedSha: REAL_SHA, reportedAt: 'now' }, asking(null));
   check('status is invalid', result.status === 'invalid');
   check('reason explains why', result.reason.includes('no commit history'));
 }
 
 function testEvaluateReportMatch() {
   console.log('evaluateReport reports match when the reported sha equals what git expects');
-  const result = evaluateReport({ reportedSha: REAL_SHA, reportedAt: 'now' }, fakeExpectedMarkerFn(REAL_SHA));
+  const result = evaluateReport({ reportedSha: REAL_SHA, reportedAt: 'now' }, asking(REAL_SHA));
   check('status is match', result.status === 'match');
 }
 
 function testEvaluateReportDrift() {
-  console.log('evaluateReport reports drift when the reported sha does not equal what git expects');
-  const result = evaluateReport({ reportedSha: OTHER_SHA, reportedAt: 'now' }, fakeExpectedMarkerFn(REAL_SHA));
+  console.log('evaluateReport reports drift, and the job goes red, only when the live commit is not on main');
+  const result = evaluateReport({ reportedSha: OTHER_SHA, reportedAt: 'now' }, asking(REAL_SHA));
   check('status is drift', result.status === 'drift');
   check('carries both the expected and reported sha', result.expected.sha === REAL_SHA && result.reportedSha === OTHER_SHA);
+  check('the job is red', jobFails(result));
+  check('a malformed report is red too', jobFails(evaluateReport({ reportedSha: 'x' }, asking(REAL_SHA))));
+}
+
+function testEvaluateReportBehind() {
+  console.log('an earlier commit on main waits for a push: the issue says so and the job stays green');
+  const result = evaluateReport({ reportedSha: LIVE, reportedAt: 'now' }, asking(REAL_SHA));
+  check('status is behind', result.status === 'behind');
+  check('the job is green', !jobFails(result));
+  const body = buildDriftIssueBody(result);
+  check('the issue says a push is waiting', /merged changes that wait for a push\. Nothing is wrong/.test(body));
+  check('and names both commits', body.includes(REAL_SHA) && body.includes(LIVE));
+  const later = evaluateReport({ reportedSha: LATER, reportedAt: 'now' }, asking(REAL_SHA));
+  check('a later commit that holds the change is a match', later.status === 'match' && !jobFails(later));
+}
+
+function testEvaluateReportUnstamped() {
+  console.log('merged code whose marker was never stamped is red: a push would still report the old commit');
+  const result = evaluateReport({ reportedSha: LIVE, reportedAt: 'now' }, asking(REAL_SHA, LIVE));
+  check('status is unstamped', result.status === 'unstamped');
+  check('the job is red', jobFails(result));
+  check('the issue names the stamp script', buildDriftIssueBody(result).includes('node scripts/deploy-drift-stamp.js'));
+}
+
+function testReportedAtKeepsOnlyARealTime() {
+  console.log('the reported time lands in an issue body, so only a real timestamp survives');
+  const hostile = evaluateReport({ reportedSha: LIVE, reportedAt: '@someone [x](https://evil.example)' }, asking(REAL_SHA));
+  check('text is dropped', hostile.reportedAt === 'an unreported time' && !buildDriftIssueBody(hostile).includes('@someone'));
+  const real = evaluateReport({ reportedSha: LIVE, reportedAt: '2026-01-02T00:00:00Z' }, asking(REAL_SHA));
+  check('a time is kept', real.reportedAt === '2026-01-02T00:00:00.000Z');
+}
+
+function testTheRealGitQuestions() {
+  console.log('commitContains and committedMarker, against a real two-commit repo');
+  const dir = makeScratchRepo();
+  try {
+    const first = commitFile(dir, MARKER_FILE, `const ${MARKER_CONSTANT} = '${REAL_SHA}';\n`, 'one');
+    const second = commitFile(dir, 'gas/Code.js', 'v1', 'two');
+    check('a commit holds itself and its ancestor', commitContains(second, 'HEAD', dir) && commitContains(first, 'HEAD', dir));
+    check('not its descendant, nor an unknown commit', !commitContains(second, first, dir) && !commitContains(OTHER_SHA, 'HEAD', dir));
+    check('the committed marker is read from the file', committedMarker(dir) === REAL_SHA);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 // --- buildDriftIssueBody -----------------------------------------------
@@ -216,6 +270,7 @@ function testEvaluateReportDrift() {
 function testBuildDriftIssueBodyNamesBothShas() {
   console.log('buildDriftIssueBody names both the expected and reported sha, and points at the fix');
   const body = buildDriftIssueBody({
+    status: 'drift',
     expected: { sha: REAL_SHA, subject: 'a real commit', committedAt: '2026-01-01T00:00:00Z' },
     reportedSha: OTHER_SHA,
     reportedAt: '2026-01-02T00:00:00Z'
@@ -261,6 +316,16 @@ async function testPublishDriftStatusCreatesTheIssueOnFirstDrift() {
   const result = await publishDriftStatus(octokit, { status: 'drift', expected: { sha: REAL_SHA, subject: 's', committedAt: 't' }, reportedSha: OTHER_SHA, reportedAt: 'now' });
   check('action is created', result.action === 'created');
   check('labeled mothership-deploy-drift', octokit.calls.create[0].labels.includes('mothership-deploy-drift'));
+}
+
+async function testPublishDriftStatusKeepsTheIssueOpenWhileAPushWaits() {
+  console.log('publishDriftStatus updates the pinned issue, and does not close it, while a push is waiting');
+  const octokit = makeFakeOctokitForIssues({
+    existingIssue: { number: 5, html_url: 'https://github.com/fake/fake/issues/5', state: 'open', title: 'Deploy drift: gas/ Apps Script backend' }
+  });
+  const result = await publishDriftStatus(octokit, evaluateReport({ reportedSha: LIVE, reportedAt: 'now' }, asking(REAL_SHA)));
+  check('action is updated', result.action === 'updated');
+  check('the body says a push is waiting', octokit.calls.update[0].body.includes('wait for a push'));
 }
 
 async function testPublishDriftStatusUpdatesTheSameIssueInPlace() {
@@ -354,8 +419,13 @@ async function main() {
   testEvaluateReportHandlesNoGitHistoryForTrackedFiles();
   testEvaluateReportMatch();
   testEvaluateReportDrift();
+  testEvaluateReportBehind();
+  testEvaluateReportUnstamped();
+  testReportedAtKeepsOnlyARealTime();
+  testTheRealGitQuestions();
   testBuildDriftIssueBodyNamesBothShas();
   await testPublishDriftStatusCreatesTheIssueOnFirstDrift();
+  await testPublishDriftStatusKeepsTheIssueOpenWhileAPushWaits();
   await testPublishDriftStatusUpdatesTheSameIssueInPlace();
   await testPublishDriftStatusReopensAHumanClosedIssue();
   await testPublishDriftStatusNeverOpensAnIssueForAMatch();

@@ -79,6 +79,10 @@ Written for whoever (human or a fresh Claude Code session) picks this up next. R
 > - `npm run lint` reads `gas/` as one program, and the scripts the owner runs are tested on Windows. The smoke test and the version stamp did nothing there until now.
 > - **Left:** `doc-currency`, `coverage-gaps` and `secrets-doctor` also do nothing on Windows. They are floor files, so the fix goes to every spoke at once. Also worth taking from Argoloth: tests for two runs at once, and a one-click setup that carries on after a timeout.
 
+> **Update (2026-12-29, evening): deploy-drift notices audited.** The hub's daily report had failed its job every day since 11-08 because the live code is behind main, which is the usual state between pushes.
+> - **The job is now green for "waiting for a push"** and red only when the live commit isn't on main, or merged code was never stamped. KOS has worked this way since 12-26.
+> - **Issue #78 stays open, correctly, until a hub reports the current code.** Revoking the old hub's token stops its reports, so nothing updates the issue between then and the new hub's first report: run `installDeployVersionReportTrigger()` there.
+
 ---
 
 ## Start here: manual steps only the repo owner can do
