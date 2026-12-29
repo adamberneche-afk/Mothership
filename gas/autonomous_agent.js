@@ -478,9 +478,6 @@ function processRequest_(reqBody, {
     appendDecisionLogEntry(github, base64Encode, base64Decode, owner, repo, makeLogEntry({ mode, commitSha: latestCommitSha, outcome, ...extra }));
   };
 
-  const recordUsage = (eventType, extra = {}) =>
-    recordUsageEvent(hubGithub, base64Encode, base64Decode, hubOwner, hubRepo, { tenantId, timestamp: new Date().toISOString(), eventType, mode, owner, repo, ...extra });
-
   let codeDiff = null;
   let botOrGeneratedCommitSkip = false;
   if (latestCommitSha) {

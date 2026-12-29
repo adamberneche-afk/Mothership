@@ -1,0 +1,45 @@
+name: Owner scripts on Windows
+
+# The owner deploys the hub from a Windows computer, and every other job here
+# runs on Linux. On 2026-11-02 the trigger installer exited 0 on Windows
+# having done nothing. Ported from KOS's run-js-windows.yml and Argoloth's
+# zip-deploy-windows.yml.
+on:
+  pull_request:
+    paths:
+      - 'scripts/install-hub-triggers.mjs'
+      - 'scripts/smoke-test.js'
+      - 'scripts/deploy-drift*.js'
+      - 'scripts/dev-test-install-hub-triggers.mjs'
+      - 'scripts/dev-test-smoke-test.mjs'
+      - 'scripts/dev-test-deploy-drift.mjs'
+      - 'gas/**'
+      - 'package-lock.json'
+      - '.github/workflows/owner-scripts-windows.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  owner-scripts:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '20'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Test the scripts the owner runs
+        shell: bash
+        run: |
+          set -e
+          node scripts/dev-test-install-hub-triggers.mjs
+          node scripts/dev-test-smoke-test.mjs
+          node scripts/dev-test-deploy-drift.mjs

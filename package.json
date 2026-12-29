@@ -5,12 +5,18 @@
   "scripts": {
     "test": "for f in scripts/dev-test-*.mjs; do node \"$f\" || exit 1; done",
     "check": "node scripts/check-all.mjs",
-    "check:fast": "node scripts/check-all.mjs --fast"
+    "check:fast": "node scripts/check-all.mjs --fast",
+    "lint": "eslint gas"
   },
   "dependencies": {
     "@octokit/auth-app": "^6.1.4",
     "@octokit/rest": "^22.0.1",
     "resend": "^4.8.0",
     "stripe": "^17.7.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.1"
   }
 }

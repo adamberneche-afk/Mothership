@@ -22,6 +22,8 @@
 // Usage: node scripts/smoke-test.js <url> [expectedCommit]
 //   node scripts/smoke-test.js "https://script.google.com/macros/s/.../exec?endpoint=health"
 
+import { isMainModule } from './install-hub-triggers.mjs';
+
 const TIMEOUT_MS = 15000;
 const DEFAULT_MAX_ATTEMPTS = 3;
 const DEFAULT_RETRY_DELAY_MS = 3000;
@@ -88,7 +90,7 @@ export async function checkHealthWithRetry(url, {
 
 // --- CLI-only from here down ------------------------------------------------
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isMainModule(import.meta.url, process.argv[1])) {
   const [url, expectedCommit] = process.argv.slice(2);
   if (!url) {
     console.error('Usage: node scripts/smoke-test.js <url> [expectedCommit]');

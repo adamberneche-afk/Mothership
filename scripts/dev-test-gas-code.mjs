@@ -298,6 +298,8 @@ function testManifestUsesOnlyKnownTopLevelKeys() {
   const known = ['timeZone', 'dependencies', 'exceptionLogging', 'runtimeVersion', 'webapp', 'oauthScopes', 'executionApi', 'urlFetchWhitelist', 'addOns', 'sheets', 'dataStudio', 'chat'];
   const unknown = Object.keys(manifest).filter((k) => known.indexOf(k) === -1);
   check(`no unknown keys (found: ${unknown.join(', ') || 'none'})`, unknown.length === 0);
+  // Without these a deploy reports success and gives no working link.
+  check('it is a web app anyone can reach, running as its owner', !!manifest.webapp && manifest.webapp.access === 'ANYONE' && manifest.webapp.executeAs === 'USER_DEPLOYING');
   check('timeZone is set, so trigger hours mean what installSpokePollerTriggers() says', typeof manifest.timeZone === 'string' && manifest.timeZone.length > 0);
 }
 
