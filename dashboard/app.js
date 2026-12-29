@@ -45,13 +45,12 @@ const CACHE_TTL_MS = 45000;
 const CACHE_PREFIX = 'mothership-dashboard:';
 const BASE_TITLE = document.title;
 
-// The hub's own scheduled automation - "is the swarm's own machinery
-// actually running," not spoke activity. ci.yml is deliberately excluded:
+// This repo's scheduled workflows - "is the swarm's own machinery actually
+// running," not spoke activity. The hub's own timers (reviews, weekly jobs,
+// learning) are not visible from here. ci.yml is deliberately excluded:
 // it's a PR/push code-quality gate, not a scheduled operational signal an
 // operator needs a glance at here.
 const HUB_WORKFLOWS = [
-  { file: 'self-reflect.yml', label: 'Hub Self-Reflection' },
-  { file: 'recursive-learning.yml', label: 'Recursive Learning' },
   { file: 'watchdog.yml', label: 'Scheduled-Job Watchdog' },
   { file: 'codeql.yml', label: 'CodeQL' },
 ];

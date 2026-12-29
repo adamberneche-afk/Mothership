@@ -105,11 +105,31 @@ function citedEvidenceMeetsBarRL(citedLabels, labelToSpoke) {
 }
 
 // --- Prompt building (enqueue-time context gathering) -----------------------
-// Both builders below do exactly the per-spoke lessons/decision-log/
-// feedback gathering the original inline runForTenantRL/runForSharedPoolRL
-// did before their own aiFetch call - unchanged. What's new is that they
-// return the prompt (and, for the shared pool, the label mapping) instead
-// of calling an AI endpoint with it.
+// Both builders below gather each spoke's lessons, decision log and feedback,
+// and return the prompt (and, for the shared pool, the label mapping).
+
+// The queue keeps a whole prompt in one Sheet cell, so it has to fit
+// MAX_PROMPT_CHARS (autonomous_agent.js). Everything but the lessons goes in
+// whole; the lessons share the room that is left, a short file leaving its
+// spare to the longer ones, and a file that doesn't fit keeps its newest
+// entries. render(lessons) builds the prompt from a list of lessons texts.
+const OLDER_LESSONS_MARKER_RL = '[... older entries left out ...]\n';
+
+function fitLessonsIntoPrompt_(lessons, render) {
+  let room = MAX_PROMPT_CHARS - render(lessons.map(() => '')).length;
+  if (room < 0) throw new Error(`The learning prompt is ${-room} characters over the ${MAX_PROMPT_CHARS} a queue row can hold, before any lessons`);
+  const fitted = lessons.slice();
+  const shortestFirst = lessons.map((_, i) => i).sort((a, b) => lessons[a].length - lessons[b].length);
+  shortestFirst.forEach((i, done) => {
+    const share = Math.floor(room / (lessons.length - done));
+    if (lessons[i].length > share) {
+      const tail = lessons[i].slice(lessons[i].length - Math.max(0, share - OLDER_LESSONS_MARKER_RL.length));
+      fitted[i] = share < OLDER_LESSONS_MARKER_RL.length ? '' : OLDER_LESSONS_MARKER_RL + tail.slice(tail.indexOf('\n') + 1);
+    }
+    room -= fitted[i].length;
+  });
+  return render(fitted);
+}
 
 function buildTenantLearningPrompt_({ tenantId, tenantSpokes, github, base64Decode, universalLessons, globalNorthStar }) {
   const perSpokeContext = [];
@@ -127,14 +147,14 @@ function buildTenantLearningPrompt_({ tenantId, tenantSpokes, github, base64Deco
     });
   }
 
-  const perSpokeSection = perSpokeContext.map(s => `
+  const perSpokeSection = (lessons) => perSpokeContext.map((s, i) => `
     --- ${s.owner}/${s.repo} ---
-    LESSONS: ${s.lessons}
+    LESSONS: ${lessons[i]}
     RECENT HUB DECISIONS: ${JSON.stringify(s.recentDecisions)}
     MAINTAINER FEEDBACK: ${s.feedbackSummary}
   `).join('\n');
 
-  return `
+  const render = (lessons) => `
     ROLE: Senior AI CTO performing a cross-project retrospective across every
     connected spoke belonging to ONE customer (tenant "${tenantId}") - never
     mix in patterns from any other tenant's projects, even if you happen to
@@ -144,7 +164,7 @@ function buildTenantLearningPrompt_({ tenantId, tenantSpokes, github, base64Deco
     CURRENT GLOBAL NORTH STAR (north_star_framework.md): ${globalNorthStar}
 
     PER-SPOKE CONTEXT:
-    ${perSpokeSection}
+    ${perSpokeSection(lessons)}
 
     TASK: Look for a genuine pattern that recurs across TWO OR MORE spokes
     above - not something specific to only one project - that the CURRENT
@@ -166,6 +186,7 @@ function buildTenantLearningPrompt_({ tenantId, tenantSpokes, github, base64Deco
       "north_star_patch": string
     }
   `;
+  return fitLessonsIntoPrompt_(perSpokeContext.map((s) => s.lessons), render);
 }
 
 function buildSharedPoolLearningPrompt_({ sharedPoolSpokes, tenants, githubFactory, base64Decode, config, universalLessons, globalNorthStar }) {
@@ -203,14 +224,14 @@ function buildSharedPoolLearningPrompt_({ sharedPoolSpokes, tenants, githubFacto
     perSpokeContext.push({ label, lessons: lessons || 'No lessons.md found.', recentDecisions, feedbackSummary });
   }
 
-  const perSpokeSection = perSpokeContext.map(s => `
+  const perSpokeSection = (lessons) => perSpokeContext.map((s, i) => `
     --- ${s.label} ---
-    LESSONS: ${s.lessons}
+    LESSONS: ${lessons[i]}
     RECENT HUB DECISIONS: ${JSON.stringify(s.recentDecisions)}
     MAINTAINER FEEDBACK: ${s.feedbackSummary}
   `).join('\n');
 
-  const prompt = `
+  const render = (lessons) => `
     ROLE: Senior AI CTO performing a cross-ORGANIZATION retrospective across
     every repo that has opted into a shared learning pool. These
     contributors belong to DIFFERENT organizations/customers - you are only
@@ -220,7 +241,7 @@ function buildSharedPoolLearningPrompt_({ sharedPoolSpokes, tenants, githubFacto
     CURRENT GLOBAL NORTH STAR (north_star_framework.md): ${globalNorthStar}
 
     PER-CONTRIBUTOR CONTEXT:
-    ${perSpokeSection}
+    ${perSpokeSection(lessons)}
 
     TASK: Look for a genuine pattern that recurs across MULTIPLE DISTINCT
     contributors above - not something specific to only one - that the
@@ -247,7 +268,7 @@ function buildSharedPoolLearningPrompt_({ sharedPoolSpokes, tenants, githubFacto
     }
   `;
 
-  return { prompt, labelToSpoke };
+  return { prompt: fitLessonsIntoPrompt_(perSpokeContext.map((s) => s.lessons), render), labelToSpoke };
 }
 
 // --- Finalization (harvest-time validation + PR opening) --------------------

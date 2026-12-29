@@ -1,9 +1,9 @@
 name: Watchdog
 
 # Closes this project's own founding-incident gap — see scripts/watchdog.js's
-# header comment. Runs after the weekend's weekly schedules (self-reflect),
+# header comment. Runs the day after codeql's weekly schedule,
 # so a failure from this week is visible without much lag.
-# It sees GitHub Actions only: the hub's own weekly jobs
+# It sees GitHub Actions only: the hub's own scheduled jobs
 # (gas/weekly_jobs.js) report a failure through Apps Script.
 on:
   schedule:

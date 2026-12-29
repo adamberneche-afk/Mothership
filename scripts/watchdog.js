@@ -20,8 +20,8 @@
 //   2. For every workflow file with an `on.schedule` trigger, the most
 //      recent scheduled run's conclusion via the Actions API — flagged
 //      only if that run's conclusion isn't 'success', never based on how
-//      long ago it ran (a monthly-cadence workflow isn't "overdue" a week
-//      after running; recursive-learning.yml fires once a month by design).
+//      long ago it ran (a monthly workflow isn't "overdue" a week after
+//      running).
 //
 // Usage: node scripts/watchdog.js
 

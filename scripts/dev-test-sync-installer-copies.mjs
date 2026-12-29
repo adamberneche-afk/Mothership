@@ -110,7 +110,7 @@ section('the tracked-path list is the one ci.yml consumes');
     ci.includes('sync-installer-copies.py --list'));
   check('ci.yml names the fix command in its error',
     ci.includes('Fix it with: python3 scripts/sync-installer-copies.py'));
-  check('eight paths are tracked', trackedPaths.length === 8,
+  check('six paths are tracked', trackedPaths.length === 6,
     `got ${trackedPaths.length}`);
 }
 

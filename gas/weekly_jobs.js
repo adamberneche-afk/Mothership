@@ -1,8 +1,8 @@
-// The hub's three weekly jobs over every spoke. All were GitHub Actions
-// workflows until 2026-12-28, on a stale copy of the GitHub token: two
-// failed every week, and pruning read each rejected request as an empty log
-// and passed. Here they use the hub's own GLOBAL_GITHUB_TOKEN Script
-// Property, the one the spoke poller already depends on.
+// The hub's scheduled jobs over every spoke: three weekly, one monthly. All
+// were GitHub Actions workflows until December 2026, and most failed every
+// run on a stale or missing secret. Here they use the hub's own
+// GLOBAL_GITHUB_TOKEN Script Property, the one the spoke poller already
+// depends on.
 //
 //   publishWeeklyHealthReport (Mondays): one pinned issue on the hub repo,
 //     updated in place, with each spoke's issues filed and decisions logged
@@ -12,6 +12,9 @@
 //     reads it.
 //   pruneDecisionLogs (Sundays): moves decisions older than 90 days from
 //     ai_decision_log.json to ai_decision_log_archive.json.
+//   runMonthlyLearning (the 1st): starts the Recursive Learning Loop
+//     (recursive_learning.js) by queuing one prompt per tenant. The answers
+//     are harvested, and turned into proposal PRs, like any other.
 //
 // A failed read is an error, never "no activity", "no feedback" or "nothing
 // to prune". One spoke's failure doesn't stop the others, but the run then
@@ -248,6 +251,26 @@ function runPruneLogs_(deps) {
   return { results: forEachActiveSpoke_(deps, (github, spoke) => pruneSpokeLog_(github, deps, spoke)) };
 }
 
+// --- Monthly learning ----------------------------------------------------
+
+// Queues the learning prompts for the active spokes. The registries are read
+// here because runRecursiveLearning_ takes an unreadable one as empty and
+// reports a quiet skip. Running it again queues every tenant again.
+function runLearning_(deps) {
+  const { hubGithub, base64Decode, config = {}, spokesOverride, tenantsOverride } = deps;
+  const hubOwner = config.hubOwner || DEFAULT_HUB_OWNER;
+  const hubRepo = config.hubRepo || DEFAULT_HUB_REPO;
+  const spokes = (spokesOverride || readJsonArrayFromHub_(hubGithub, base64Decode, hubOwner, hubRepo, SPOKES_REGISTRY_PATH))
+    .filter((s) => s && s.owner && s.repo && (!s.status || s.status === 'active'));
+  const tenants = tenantsOverride || readJsonArrayFromHub_(hubGithub, base64Decode, hubOwner, hubRepo, TENANTS_REGISTRY_PATH);
+  if (!spokes.length) return { results: [] };
+
+  const { body } = runRecursiveLearning_({}, Object.assign({}, deps, { spokesOverride: spokes, tenantsOverride: tenants }));
+  if (body.status === 'Skipped') throw new Error(body.reason);
+  const results = body.results.map((r) => (r.status === 'Queued' ? { tenantId: r.tenantId, queued: true } : { tenantId: r.tenantId, error: r.reason }));
+  return { results, sharedPool: body.sharedPoolResult.status };
+}
+
 // --- Running them --------------------------------------------------------
 
 // An unreadable value counts as no earlier runs; it is only a display.
@@ -265,7 +288,7 @@ function runWeeklyJob_(name, job, deps) {
   try {
     Object.assign(record, job(deps));
     const failed = record.results.filter((r) => r.error);
-    if (failed.length) record.error = failed.map((r) => `${r.owner}/${r.repo}: ${r.error}`).join('; ');
+    if (failed.length) record.error = failed.map((r) => `${r.tenantId || `${r.owner}/${r.repo}`}: ${r.error}`).join('; ');
   } catch (e) {
     record.error = e.message;
   }
@@ -280,7 +303,7 @@ function runWeeklyJob_(name, job, deps) {
 // The user lock, which harvesting also takes: harvest is the other writer
 // of the decision logs, and a harvest skipped here runs again in 30 minutes.
 // Not the script lock, which would make a poll skip for 6 hours. A busy
-// lock is an error, because the next run is a week away.
+// lock is an error, because the next run is at least a week away.
 function runWeeklyJobLocked_(name, job) {
   const lock = LockService.getUserLock();
   if (!lock.tryLock(120000)) throw new Error(`${name} did not run: another hub job held the lock for 2 minutes. Run it again from the editor.`);
@@ -294,6 +317,7 @@ function runWeeklyJobLocked_(name, job) {
 function publishWeeklyHealthReport(e) { requireTriggerOrOwner_(e); return runWeeklyJobLocked_('healthReport', runHealthReport_); }
 function collectIssueFeedback(e) { requireTriggerOrOwner_(e); return runWeeklyJobLocked_('issueFeedback', runIssueFeedback_); }
 function pruneDecisionLogs(e) { requireTriggerOrOwner_(e); return runWeeklyJobLocked_('pruneLogs', runPruneLogs_); }
+function runMonthlyLearning(e) { requireTriggerOrOwner_(e); return runWeeklyJobLocked_('learning', runLearning_); }
 
 // How many entries pruning would move per spoke. Writes nothing.
 function previewPruneDecisionLogs() {
@@ -334,6 +358,10 @@ function installWeeklyJobTriggers_() {
     ScriptApp.newTrigger('pruneDecisionLogs').timeBased().onWeekDay(ScriptApp.WeekDay.SUNDAY).atHour(6).create();
     installed.push('pruneDecisionLogs (Sundays, 06:00)');
   }
-  Logger.log(installed.length ? `[WeeklyJobs] Installed: ${installed.join(', ')}.` : '[WeeklyJobs] All three triggers already installed.');
+  if (existing.indexOf('runMonthlyLearning') === -1) {
+    ScriptApp.newTrigger('runMonthlyLearning').timeBased().onMonthDay(1).atHour(4).create();
+    installed.push('runMonthlyLearning (the 1st, 04:00)');
+  }
+  Logger.log(installed.length ? `[WeeklyJobs] Installed: ${installed.join(', ')}.` : '[WeeklyJobs] All four triggers already installed.');
   return installed;
 }
