@@ -1,6 +1,6 @@
 # Design: Drive Mothership, a workbench inside the school domain
 
-**Status, 2026-12-29: agreed in outline. The repo, the step 0 checks, the deploy tool, the box and the guardrails that are plain rules are written; nothing has run in Google yet.** The owner agreed the four levels and asked for this document before any code.
+**Status, 2026-12-29: agreed in outline, and nothing has run in Google yet.** Merged in the `drive-mothership` repo: the step 0 checks, the deploy tool, the repo's own checks, the box, and the guardrails that are plain rules. The owner can push to the school account from 2027-01-04, and step 0 runs then.
 
 The owner wants something that works like an IDE but lives entirely in the school's Google domain: make a small app, change it with AI help, and let people use it. No one opens GitHub, because the school network blocks it, and no laptop sits in the middle.
 
@@ -201,7 +201,7 @@ The files from `gas/` stay canonical here and are copied by a script that fails 
 | Step | Done when |
 |---|---|
 | 0. **Prove the five unknowns** with throwaway code | In the school account: the box holds in a real Apps Script page; a Sheet it made can be read and written with `drive.file`, and a file it didn't make can't be opened; a call to any address but GitHub is blocked; a file is read from GitHub; a packet is written to it |
-| 1. The repo, with the floor checks and KOS's code checks | `npm run check` passes, CI is green, and a wider permission turns it red |
+| 1. The repo, with the floor checks and KOS's code checks. **Done 2026-12-29** | `npm run check` passes, CI is green, and a wider permission turns it red |
 | 2. Make and open a spoke | A new spoke opens from its own address, saves, and loads what it saved. An address, a long number and a formula are each handled as the guardrails say |
 | 3. Versions | A bad edit is undone in one click |
 | 4. Ask for a change | A request comes back as edits and is accepted; an answer with the wrong id is refused |
@@ -212,6 +212,8 @@ The files from `gas/` stay canonical here and are copied by a script that fails 
 Step 0 comes first because a failure there changes the design. If the box doesn't hold in Apps Script, spokes can't be free-form pages and become filled-in templates instead. If GitHub can't be reached, releases and packets travel as files on the laptop that does the push.
 
 Guardrails are built with the step they protect: private data, safe text, the banner and limits with 2, the scan with 3 and 4. Step 7 finishes the set.
+
+**Written ahead of their steps:** the box with its banner, and the rules for private data, safe text, the scan, sharing, limits, pause, what the AI sees and what a packet may hold. Each has a test. None is joined to Google yet, so steps 2 to 7 are still to do. The change log, the report and the weekly look at KOS's guardrails are not started.
 
 **After that, not before:** makers other than the owner, viewers, more than one page per spoke, spokes that write Docs or send mail.
 
@@ -230,7 +232,7 @@ Student data would also need KOS's kind of field-by-field record, a rule for how
 ## Owner steps, in order
 
 1. ~~Create the `drive-mothership` repo.~~ Done 2026-12-29: private, and Claude's GitHub App can reach it.
-2. Push step 0 with that repo's deploy tool and run its five checks in the KOS account. Its `step0` folder has the steps.
+2. From 2027-01-04: download a fresh ZIP, push step 0 with that repo's deploy tool and run its five checks in the KOS account. Its `step0` folder has the steps.
 
 ## Decisions still open
 

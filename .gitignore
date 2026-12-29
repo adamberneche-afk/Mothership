@@ -8,3 +8,5 @@ __pycache__/
 # is the checked-in template; the real file is per-deployment, not shared code.
 .clasp.json
 .clasprc.json
+# Written by `npm run notebooks`.
+notebooks/built-sources/

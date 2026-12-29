@@ -1,0 +1,102 @@
+{
+  "_comment": "What goes in the two NotebookLM notebooks. scripts/notebooks.mjs builds them and notebooks/README.md explains them. A file goes to the first source with a matching pattern. A pattern that matches nothing stops the build.",
+  "companion": "drive-mothership",
+  "notebooks": {
+    "context": {
+      "prefix": "MOTHERSHIP_CONTEXT",
+      "guide": "notebooks/CONTEXT_GUIDE.md",
+      "sources": [
+        {
+          "name": "MOTHERSHIP_CONTEXT_02_PURPOSE",
+          "about": "What Mothership is for, and the standards every repo is held to",
+          "match": ["^NORTH_STAR\\.md$", "^north_star_framework\\.md$", "^universal_lessons\\.md$", "^hub_lessons\\.md$"]
+        },
+        {
+          "name": "MOTHERSHIP_CONTEXT_03_SYSTEM",
+          "about": "How the hub works, and the checks every repo runs",
+          "match": ["^README\\.md$", "^CICD_FLOOR\\.md$"]
+        },
+        {
+          "name": "MOTHERSHIP_CONTEXT_04_DRIVE_MOTHERSHIP",
+          "about": "The workbench for the school's Google domain: its design, its repo and its first test",
+          "match": ["^DRIVE_MOTHERSHIP_DESIGN\\.md$", "^drive-mothership/README\\.md$", "^drive-mothership/step0/README\\.md$"]
+        },
+        {
+          "name": "MOTHERSHIP_CONTEXT_05_DIRECTION",
+          "about": "Where the work stands, what waits on the owner, and the plan to move the hub",
+          "warning": "Dated notes. Where two disagree, the newer one is right.",
+          "match": ["^SESSION_HANDOFF\\.md$", "^NOTEBOOK_PILOT_DESIGN\\.md$"]
+        },
+        {
+          "name": "MOTHERSHIP_CONTEXT_06_HISTORY",
+          "about": "What went wrong before, and what was learned",
+          "warning": "History. Each entry was true on its date and may not be now.",
+          "match": ["^lessons\\.md$", "^DOCS_VS_CODEBASE\\.md$"]
+        }
+      ]
+    },
+    "codebase": {
+      "prefix": "MOTHERSHIP_CODE",
+      "guide": "notebooks/CODE_GUIDE.md",
+      "everyFile": true,
+      "sources": [
+        {
+          "name": "MOTHERSHIP_CODE_03_HISTORY",
+          "about": "The handoff, the lessons and the early audit",
+          "warning": "Dated notes. Where one disagrees with the code or a newer note, it is out of date.",
+          "match": ["^SESSION_HANDOFF\\.md$", "^lessons\\.md$", "^DOCS_VS_CODEBASE\\.md$"]
+        },
+        {
+          "name": "MOTHERSHIP_CODE_02_DOCS",
+          "about": "The README, the standards, the check list and the designs",
+          "match": ["^[^/]+\\.md$", "^notebooks/", "^\\.claude/"]
+        },
+        {
+          "name": "MOTHERSHIP_CODE_04_HUB",
+          "about": "The hub's code, which runs in Google Apps Script",
+          "match": ["^gas/"]
+        },
+        {
+          "name": "MOTHERSHIP_CODE_05_VERCEL",
+          "about": "The Vercel version of the hub, with sign-up and billing",
+          "warning": "Not deployed. The hub that runs is MOTHERSHIP_CODE_04_HUB.",
+          "match": ["^(api|lib)/"]
+        },
+        {
+          "name": "MOTHERSHIP_CODE_06_DASHBOARD",
+          "about": "The health dashboard and the sign-up pages",
+          "match": ["^dashboard/"]
+        },
+        {
+          "name": "MOTHERSHIP_CODE_08_TESTS_HUB",
+          "about": "Tests of the hub's code",
+          "match": ["^scripts/dev-test-gas-", "^scripts/gas-"]
+        },
+        {
+          "name": "MOTHERSHIP_CODE_09_TESTS",
+          "about": "Tests of everything else",
+          "match": ["^scripts/dev-test-", "^test_encoding\\.py$"]
+        },
+        {
+          "name": "MOTHERSHIP_CODE_07_TOOLS",
+          "about": "The checks, the workflows, the setup scripts and the settings",
+          "match": ["^scripts/", "^\\.github/", "^[^/]+\\.(js|json|py)$", "^\\.git(ignore|attributes)$"]
+        },
+        {
+          "name": "MOTHERSHIP_CODE_10_DRIVE_MOTHERSHIP",
+          "about": "The drive-mothership repo: the workbench's guardrails, sealed frame, first test and deploy tool",
+          "warning": "From a private repo.",
+          "match": ["^drive-mothership/"]
+        }
+      ],
+      "leaveOut": [
+        { "match": "\\.(png|svg)$", "why": "an image" },
+        { "match": "(^|/)package-lock\\.json$", "why": "a generated list of package versions" },
+        { "match": "^usage/", "why": "a log of which commits were reviewed" },
+        { "match": "^ai_decision_log\\.json$", "why": "the hub's log of its own reviews" },
+        { "match": "^setup_hub\\.py$", "why": "an installer that holds copies of files already here" },
+        { "match": "^LICENSE$", "why": "the license text" }
+      ]
+    }
+  }
+}

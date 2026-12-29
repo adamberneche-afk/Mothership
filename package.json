@@ -6,7 +6,8 @@
     "test": "for f in scripts/dev-test-*.mjs; do node \"$f\" || exit 1; done",
     "check": "node scripts/check-all.mjs",
     "check:fast": "node scripts/check-all.mjs --fast",
-    "lint": "eslint gas"
+    "lint": "eslint gas",
+    "notebooks": "node scripts/notebooks.mjs"
   },
   "dependencies": {
     "@octokit/auth-app": "^6.1.4",
