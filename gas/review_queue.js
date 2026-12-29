@@ -191,6 +191,10 @@ function enqueueLearningRow_(sheet, { kind, tenantId, promptText, contextJson })
   sheet.appendRow([new Date(), kind, tenantId, 'READY', promptText, '', contextJson || '']);
 }
 
+// How long after queuing an unusable answer is asked for again instead of
+// logged. Short of FLOW_OVERDUE_MINS, so a retry never looks like an outage.
+const ANSWER_RETRY_MINS = 90;
+
 // harvestReviewResults_ - the DI-testable core. Real Apps Script triggers
 // call zero-argument functions, so this is wrapped by runHarvestReviewResults()
 // below (Code.js's own doPost/deps-construction convention) for the actual
@@ -204,6 +208,7 @@ function harvestReviewResults_(deps) {
   const sheet = ensureQueueTab_(ss, QUEUE_TAB_REVIEW, RQ_HEADERS);
   const data = sheet.getDataRange().getValues();
   let harvested = 0;
+  let retried = 0;
 
   for (let i = 1; i < data.length; i++) {
     if (String(data[i][RQ.READY_STATUS]).trim() !== 'EVALUATED') continue;
@@ -217,10 +222,24 @@ function harvestReviewResults_(deps) {
       continue;
     }
 
+    // A row queued before prompts carried an id has none to check.
+    const id = reviewId_(row[RQ.MODE], row[RQ.COMMIT_SHA]);
+    const reviewId = String(row[RQ.PROMPT_TEXT] || '').indexOf(id) !== -1 ? id : '';
+    const { problem } = readReviewAnswer_(rawContent, reviewId);
+    const ageMins = (Date.now() - new Date(row[RQ.TIMESTAMP]).getTime()) / 60000;
+    if (problem && ageMins < ANSWER_RETRY_MINS) {
+      Logger.log('[ReviewQueue] Row ' + rowNum + ': ' + problem + '. Asking again.');
+      // The status last: it is what the Flow waits for.
+      sheet.getRange(rowNum, RQ.GEMINI_FULL_OUTPUT + 1).setValue('');
+      sheet.getRange(rowNum, RQ.READY_STATUS + 1).setValue('READY');
+      retried++;
+      continue;
+    }
+
     try {
       finalizeReviewResult_({
         owner: row[RQ.OWNER], repo: row[RQ.REPO], mode: row[RQ.MODE], commitSha: row[RQ.COMMIT_SHA],
-        rawContent
+        rawContent, reviewId
       }, deps);
       sheet.getRange(rowNum, RQ.READY_STATUS + 1).setValue('HARVESTED');
       harvested++;
@@ -230,8 +249,8 @@ function harvestReviewResults_(deps) {
     }
   }
 
-  if (harvested > 0) SpreadsheetApp.flush();
-  return { harvested };
+  if (harvested + retried > 0) SpreadsheetApp.flush();
+  return { harvested, retried };
 }
 
 function harvestLearningResults_(deps) {

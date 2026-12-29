@@ -543,17 +543,17 @@ import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { loadSpokesRegistry, loadTenantsRegistry, resolveTenantIdForSpoke, findTenant, resolveSecretRef, secretsEqual, describeSecretRef } from '../lib/secrets.js';
 
-// Caps how much diff text gets forwarded to the LLM per run - keeps prompt
-// size and API cost bounded.
-const MAX_DIFF_CHARS = 12000;
+// --- fitting the prompt ---
+// A model says "nothing found" just as calmly about code it was never shown,
+// so the diff gets most of the prompt. The whole prompt stays under a sheet
+// cell's documented 50,000 characters, because the queue keeps it in one.
+const MAX_PROMPT_CHARS = 49000;
+// The diff's share even if the hub's own standards files grow large.
+const MIN_DIFF_CHARS = 12000;
+// Below this, a file is named as left out instead of shown as a scrap.
+const MIN_FILE_CHARS = 1500;
+const MAX_LOCAL_LESSONS_CHARS = 8000;
 
-// File extensions treated as documentation/config rather than source logic,
-// for the code-first ordering below (issue #34) - sorted to the END of the
-// diff, never dropped outright, so MAX_DIFF_CHARS's limited budget is spent
-// on code before these. Found via a real 122,293-char merge diff that got
-// cut off inside a data-seed file while 19 of 26 changed files - including
-// every one a full manual audit had found real bugs in - never reached the
-// prompt at all, because file order (not relevance) decided what fit.
 const DOC_LIKE_EXTENSIONS = new Set(['.md', '.json', '.yml', '.yaml', '.txt']);
 
 function isDocLikeFile(filename) {
@@ -561,17 +561,54 @@ function isDocLikeFile(filename) {
   return idx !== -1 && DOC_LIKE_EXTENSIONS.has(filename.slice(idx).toLowerCase());
 }
 
-// Caps any SINGLE file's own patch text, so one huge file at the front of
-// the (now code-first) order can't still consume the whole MAX_DIFF_CHARS
-// budget and starve every file after it - the second half of issue #34's
-// finding: reordering alone isn't enough if the first file in the new order
-// is itself bigger than the whole budget.
-const PER_FILE_MAX_CHARS = 2000;
-
-function truncateFilePatch(patch, filename) {
-  if (patch.length <= PER_FILE_MAX_CHARS) return patch;
-  return patch.slice(0, PER_FILE_MAX_CHARS) + `\\n[... ${filename} truncated at ${PER_FILE_MAX_CHARS} chars ...]`;
+// Cut at the end of a line: half a line reads as broken code, and was once
+// reported as a bug ("return o" for "return out").
+function cutAtLine(text, max) {
+  const end = text.lastIndexOf('\\n', max);
+  return text.slice(0, end > 0 ? end : max);
 }
+
+// The diff text for `budget` characters. Code goes before docs and config. In
+// each group small files go in whole and the rest share what is left equally,
+// so one huge file can't push out the others. What is cut or left out is said.
+function fitPatches(files, budget) {
+  const NOTE_ROOM = 600;
+  let left = budget - NOTE_ROOM;
+  const shown = new Map();
+  const code = files.filter((f) => !isDocLikeFile(f.filename));
+  const docs = files.filter((f) => isDocLikeFile(f.filename));
+  [code, docs].forEach((group) => {
+    const bySize = group.slice().sort((a, b) => a.patch.length - b.patch.length);
+    bySize.forEach((f, i) => {
+      const head = `--- ${f.filename} (${f.status}) ---\\n`;
+      const sharing = Math.max(1, Math.min(bySize.length - i, Math.floor(left / MIN_FILE_CHARS)));
+      const share = Math.floor(left / sharing) - 2; // the blank line between files
+      let piece = head + f.patch;
+      if (piece.length > share) {
+        if (share < MIN_FILE_CHARS - 2) return;
+        const note = `\\n[... the rest of ${f.filename} is cut ...]`;
+        piece = head + cutAtLine(f.patch, share - head.length - note.length) + note;
+      }
+      shown.set(f, piece);
+      left -= piece.length + 2;
+    });
+  });
+  const pieces = code.concat(docs).filter((f) => shown.has(f)).map((f) => shown.get(f));
+  const omitted = files.filter((f) => !shown.has(f)).map((f) => f.filename);
+  if (omitted.length) {
+    const names = `${omitted.slice(0, 10).join(', ')}${omitted.length > 10 ? ', ...' : ''}`;
+    pieces.push(`[... ${omitted.length} file(s) omitted for space: ${names.slice(0, NOTE_ROOM - 60)} ...]`);
+  }
+  return pieces.join('\\n\\n');
+}
+
+// A lessons file grows at its end, so the newest entries are kept.
+function newestLessons(text) {
+  if (text.length <= MAX_LOCAL_LESSONS_CHARS) return text;
+  const tail = text.slice(-MAX_LOCAL_LESSONS_CHARS);
+  return '[... older entries left out ...]\\n' + tail.slice(tail.indexOf('\\n') + 1);
+}
+// --- end of fitting the prompt ---
 
 // A commit authored by one of these carries nothing a debug/hunt/refactor
 // review can meaningfully judge - a scheduled export, a dependency bump
@@ -954,7 +991,7 @@ export async function processRequest(reqBody, { octokitFactory, hubOctokit, fetc
   ]);
   const localContext = (localLessons !== null || localNorthStar !== null)
     ? `
-      LOCAL LESSONS: ${localLessons !== null ? localLessons : '(none found)'}
+      LOCAL LESSONS: ${localLessons !== null ? newestLessons(localLessons) : '(none found)'}
       LOCAL NORTH STAR: ${localNorthStar !== null ? localNorthStar : '(none found)'}
     `
     : "No local context found.";
@@ -1013,7 +1050,7 @@ export async function processRequest(reqBody, { octokitFactory, hubOctokit, fetc
   // usable diff (empty commit, binary-only changes, repo unreachable, huge
   // commit GitHub won't return patches for), we skip the AI call and the
   // issue entirely instead of asking it to invent something out of nothing.
-  let codeDiff = null;
+  let patchableFiles = [];
   if (latestCommitSha) {
     try {
       const { data: commitDetail } = await octokit.repos.getCommit({ owner, repo, ref: latestCommitSha });
@@ -1034,45 +1071,13 @@ export async function processRequest(reqBody, { octokitFactory, hubOctokit, fetc
         };
       }
 
-      const patchableFiles = changedFiles.filter(f => typeof f.patch === 'string' && f.patch.length > 0);
-
-      // Code files first, doc/config-like files last (issue #34) - a stable
-      // sort so files of the same kind keep their original relative order.
-      const ordered = [...patchableFiles].sort((a, b) => {
-        const aDoc = isDocLikeFile(a.filename), bDoc = isDocLikeFile(b.filename);
-        return aDoc === bDoc ? 0 : (aDoc ? 1 : -1);
-      });
-
-      // Take-until-full, but skip (not stop at) a file that doesn't fit, so
-      // a later, smaller file still gets a chance - and cap each file's own
-      // patch first (PER_FILE_MAX_CHARS) so one huge file can't consume the
-      // whole budget by itself.
-      const pieces = [];
-      const omittedFiles = [];
-      let runningLength = 0;
-      for (const f of ordered) {
-        const piece = `--- ${f.filename} (${f.status}) ---\\n${truncateFilePatch(f.patch, f.filename)}`;
-        if (runningLength + piece.length + 2 > MAX_DIFF_CHARS) {
-          omittedFiles.push(f.filename);
-          continue;
-        }
-        pieces.push(piece);
-        runningLength += piece.length + 2;
-      }
-
-      const patches = pieces.join('\\n\\n');
-      if (patches.length > 0) {
-        codeDiff = omittedFiles.length > 0
-          ? patches + `\\n\\n[... ${omittedFiles.length} file(s) omitted to stay under ${MAX_DIFF_CHARS} chars: ` +
-            `${omittedFiles.slice(0, 10).join(', ')}${omittedFiles.length > 10 ? ', ...' : ''} ...]`
-          : patches;
-      }
+      patchableFiles = changedFiles.filter(f => typeof f.patch === 'string' && f.patch.length > 0);
     } catch (e) {
-      codeDiff = null;
+      patchableFiles = [];
     }
   }
 
-  if (!codeDiff) {
+  if (patchableFiles.length === 0) {
     await logOutcome('no_diff_skip');
     return { httpStatus: 200, body: { status: 'Skipped', reason: 'No usable code diff found for the latest commit', dryRun } };
   }
@@ -1104,7 +1109,7 @@ export async function processRequest(reqBody, { octokitFactory, hubOctokit, fetc
         .join('\\n')
     : 'None yet.';
 
-  const prompt = `
+  const buildPrompt = (codeDiff) => `
     ROLE: Senior AI CTO. MODE: ${mode.toUpperCase()}.
     GLOBAL STANDARDS: ${universalLessons}
     GLOBAL NORTH STAR: ${globalNorthStar}
@@ -1123,6 +1128,9 @@ export async function processRequest(reqBody, { octokitFactory, hubOctokit, fetc
     If you find nothing worth reporting, set "has_findings" to false and
     leave "code_patch" and "value_impact.reasoning" as empty strings - do
     not invent an issue just to have something to say.
+    A "[... cut ...]" or "[... omitted ...]" line marks code you were not
+    shown: never report something as missing, unfinished or undefined because
+    of one.
     Respond with ONLY valid JSON, exactly this shape:
     {
       "has_findings": boolean,
@@ -1131,6 +1139,7 @@ export async function processRequest(reqBody, { octokitFactory, hubOctokit, fetc
       "value_impact": { "reasoning": string }
     }
   `;
+  const prompt = buildPrompt(fitPatches(patchableFiles, Math.max(MIN_DIFF_CHARS, MAX_PROMPT_CHARS - buildPrompt('').length)));
 
   const aiResponse = await fetchImpl(`${process.env.AI_BASE_URL}/chat/completions`, {
     method: 'POST',
