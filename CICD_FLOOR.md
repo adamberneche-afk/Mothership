@@ -2,8 +2,8 @@
 
 What every repo in this portfolio is expected to have, why, and how it gets
 there. Mothership is the source of truth: the canonical copy of each floor
-artifact is **this repo's own working copy of it**, and `setup_spoke.py`
-distributes it outward.
+artifact is **this repo's own working copy of it**. Copies are still made by
+hand; the distributor below is designed, not built.
 
 Scope: `Mothership` (hub), `KOS`, `TSO`, `ThinkOS-Server`, `Argoloth`.
 `Tais` is archived and deliberately out of scope.
@@ -45,8 +45,10 @@ The engineering rules behind these are the Portfolio Standards in
 
 - **Pinned actions, linted before merge.** `actionlint` also runs on every
   pull request, not only in the weekly watchdog. Mothership, KOS and Argoloth
-  do both; TSO does neither yet.
-- **`npm run check` runs what CI runs.** Mothership, KOS and Argoloth have it.
+  do both, and so has TSO since TSO #2072, except for the one action in its
+  `call-hub.yml`.
+- **`npm run check` runs what CI runs.** Mothership, KOS, Argoloth and TSO have
+  it.
 - **No job stays red.** A scheduled job that fails twice in a row is fixed,
   removed, or given a written exception with an owner and an end date.
 - **Pinned-issue alerting.** Anything that reports findings on a schedule
@@ -121,6 +123,10 @@ scratch directory and diffs every generated file against the real one.
 Reusing that beats introducing a second mechanism alongside it.
 
 ### How it works
+
+**Status: only 1 and 4 are true today.** `setup_spoke.py` writes no floor file,
+the sync script covers `setup_hub.py` alone, and there is no `floor-drift`
+check (`SESSION_HANDOFF.md` item 17). The rest is the design.
 
 1. **Mothership's own working files are canonical.** There is no separate
    template directory to drift from. `.github/workflows/watchdog.yml` as this
@@ -321,7 +327,11 @@ already recorded correctly (Argoloth #13–#14, KOS #30, TSO #2054, all
 merged). Fixed here rather than left to keep contradicting evidence three
 sections down in the same file.
 
-Verified 2026-09-21 by direct inspection, not by reading docs.
+Verified 2026-09-21 by direct inspection, not by reading docs. Re-checked
+2026-12-29 from each repo's workflow folder and by comparing the shared files:
+the table holds. KOS's `scripts/secrets-doctor.mjs` is one version behind the
+hub's (a fix for repos with no secrets, which KOS doesn't need).
+ThinkOS-Server couldn't be read, so its column is as of 2026-09-21.
 
 **Correction (2026-10-31):** two rows below were never true as written. KOS
 never had checks 7 or 8: neither workflow appears anywhere in its history,
@@ -359,15 +369,16 @@ rather than rewritten. Which copy to adopt was decided by reading both, not
 by reputation:
 
 - **`doc-currency` from TSO**, not KOS. KOS's is much the more capable of the
-  two — 14 checks against TSO's 2, plus a whole exclusions taxonomy — but it
-  `require`s `../gas-lint/check.js`, a KOS-only Apps Script static analyzer, <!-- doc-currency:ignore: KOS's file, named here for contrast - deliberately not this repo's -->
-  for its comment and string stripping. Adopting it wholesale would mean
-  dragging gas-lint into every repo the floor reaches. TSO's is a
+  two: it also checks cited test counts, line citations past the end of a file,
+  dead registry keys, paths that were archived, and docs that present a
+  blocked feature as live. But it leans on KOS's own Apps Script parser,
+  archive catalog and platform map. Adopting it wholesale would mean dragging
+  those into every repo the floor reaches. TSO's is a
   dependency-free slice of the same original and imports nothing but node
   builtins, which is the property that matters for a file that has to run
   unchanged in five repos. Porting the two checks it kept
   (`cited-file-missing`, `cited-function-missing`) is a deliberate floor,
-  not a shortfall: a repo wanting KOS's other twelve can still have them.
+  not a shortfall: a repo wanting KOS's others can still have them.
 - **`secrets-doctor` written fresh**, and the only one of the ten that is.
   Both existing doctors — Mothership's `scripts/doctor.js` and TSO's
   `tools/doctor/check.js` — name their secrets **in source**. That is right <!-- doc-currency:ignore: TSO's file, cited for contrast - deliberately not this repo's -->

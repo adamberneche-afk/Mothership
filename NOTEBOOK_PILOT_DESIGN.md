@@ -73,7 +73,10 @@ This replaces "Start here" step 1 in the handoff. **Deploying the old hub once m
 
 ### Deploying it afterwards
 
-KOS's `node run.js --hub latest` uses whichever account `clasp` is signed in to, which is the school one. `clasp` can keep a second, named sign-in (`clasp login --user hub`), so KOS's runner needs one small change: use that name for the hub and the default for everything else. That is its own PR on KOS.
+KOS's `node run.js --hub latest` uses whichever account `clasp` is signed in to, which is the school one. `clasp` can keep a second, named sign-in (`clasp login --user hub`), but teaching KOS's runner to use it was offered and declined (2026-12-29). So the new hub is deployed one of two ways, both in README's "Alternative: Deploy Without Vercel":
+
+- **By hand,** from `gas/`, with `clasp` signed in to the hub's account. Each `clasp` command takes the same `--user hub`.
+- **By this repo's own workflow,** `deploy-apps-script.yml`, on every merge. It needs that account's `clasp` sign-in stored as a GitHub secret, and does nothing until its secrets are set.
 
 ## Part 2: The notebook
 
@@ -105,7 +108,7 @@ Publishing proves the notebook matches the repo. It can't prove the repo is righ
 - **The guide states who wins:** the code beats the docs, and a newer dated note beats an older one.
 - **History is labelled.** `lessons.md` and the handoff go into sources whose first line says older entries may be out of date.
 - **CI already checks** that cited files and functions exist (`scripts/doc-currency.mjs`). The pilot adds a check of the data file: every pattern matches, and the guide names every source.
-- **Before the first publish,** README.md's Flow passages are corrected.
+- **Before the first publish,** README.md's Flow passages are corrected. Done 2026-12-29: README.md no longer says what is live and points at the handoff for that.
 
 ### Mothership's sources
 
@@ -166,4 +169,4 @@ The hub never shares a Doc or a notebook. Sharing stays the owner's choice, by h
 
 1. **Which account** will own the hub.
 2. **Free or paid Gemini key.** Recommended: paid, with a spending limit.
-3. **Reviews paused until the move is done?** Recommended: yes. 745 of 852 reviews since 2026-11-02 were of the hub's own log commits, so little is lost.
+3. **Reviews paused until the move is done?** Recommended: yes. 745 of 852 reviews since 2026-11-02 were of the hub's own log commits, so little is lost. What was found on 2026-12-29 makes that stronger: the old hub loses every finding and can log one repo's answer for another, so its results can't be used.
