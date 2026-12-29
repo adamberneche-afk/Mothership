@@ -85,9 +85,10 @@ same as any other outward-facing, semi-reversible action.
 5. **Fetch the real diff.** Prefer `https://github.com/{owner}/{repo}/commit/{sha}.diff`
    (GitHub's public, unauthenticated diff endpoint) over a commit-info API
    call if the latter doesn't surface per-file `patch` text (confirmed true
-   for at least one MCP tool surface this project has used). Truncate at
-   12,000 chars, matching `MAX_DIFF_CHARS` in the real code, with the same
-   `[... diff truncated at 12000 chars ...]` marker appended. If there's no
+   for at least one MCP tool surface this project has used). Read the
+   whole diff. The hub itself shows its model about 32,000 to 40,000
+   characters, code first (`fitPatches` in the real code); you have no such
+   limit, but say which part, if any, you didn't read. If there's no
    usable diff (empty commit, binary-only, unreachable), **log a
    `no_diff_skip` decision and stop** - never invent something to review.
 

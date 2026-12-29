@@ -622,7 +622,7 @@ async function testDiffOrdersCodeFilesBeforeDocFilesWhenBothCantFit() {
   console.log('Issue #34: when the diff is too big to fit, a doc file yields its slot to a code file');
   // A huge doc file first (as GitHub's file order would have it), then a
   // small real code file - large enough combined to force a choice.
-  const hugeDocPatch = '+line\n'.repeat(5000); // way over MAX_DIFF_CHARS on its own
+  const hugeDocPatch = '+line\n'.repeat(12000); // bigger than the whole prompt on its own
   const diffFiles = [
     { filename: 'DEPLOY_GUIDE.md', status: 'modified', patch: hugeDocPatch },
     { filename: 'src/real_logic.js', status: 'modified', patch: '@@ -1,1 +1,1 @@\n-buggy\n+fixed' }
@@ -640,7 +640,7 @@ async function testDiffOrdersCodeFilesBeforeDocFilesWhenBothCantFit() {
 
 async function testDiffCapsAnySingleFileSoItCannotStarveTheRest() {
   console.log("Issue #34: one file's patch is capped so it can't consume the whole budget alone");
-  const hugeCodePatch = '+line\n'.repeat(5000);
+  const hugeCodePatch = '+line\n'.repeat(12000);
   const diffFiles = [
     { filename: 'src/huge_file.js', status: 'modified', patch: hugeCodePatch },
     { filename: 'src/small_file.js', status: 'modified', patch: '@@ -1,1 +1,1 @@\n-old\n+distinctive_marker' }
@@ -652,18 +652,15 @@ async function testDiffCapsAnySingleFileSoItCannotStarveTheRest() {
     { octokitFactory: makeFakeOctokitFactory(octokit), fetchImpl, dryRunOverride: true, spokesOverride: GENERIC_SPOKE, tenantsOverride: GENERIC_TENANT }
   );
   const prompt = fetchImpl.lastPrompt();
-  check('the huge file is present but truncated', prompt.includes('src/huge_file.js') && prompt.includes('truncated'));
+  check('the huge file is present but truncated', prompt.includes('the rest of src/huge_file.js is cut'));
   check('the small file after it still made it in', prompt.includes('distinctive_marker'));
 }
 
 async function testDiffNotesOmittedFilesWhenTheyDontFit() {
   console.log('Issue #34: files that genuinely cannot fit are named in an omission note, not silently dropped');
-  // Each patch is well over PER_FILE_MAX_CHARS (2000) on its own, so every
-  // file gets capped to ~2000 chars individually - but 7 of those (~14,000
-  // chars combined) still can't all fit under the overall MAX_DIFF_CHARS
-  // (12000), so at least one must be omitted outright.
-  const diffFiles = Array.from({ length: 7 }, (_, i) => ({
-    filename: `src/${String.fromCharCode(97 + i)}.js`, // a.js, b.js, ...
+  // More files than there is room for at MIN_FILE_CHARS each.
+  const diffFiles = Array.from({ length: 40 }, (_, i) => ({
+    filename: `src/f${i}.js`,
     status: 'modified',
     patch: '+line\n'.repeat(3000)
   }));
@@ -675,7 +672,7 @@ async function testDiffNotesOmittedFilesWhenTheyDontFit() {
   );
   const prompt = fetchImpl.lastPrompt();
   check('an omission note is present', prompt.includes('omitted'));
-  check('the omission note names a specific dropped file', /src\/[a-g]\.js/.test(prompt.slice(prompt.indexOf('omitted'))));
+  check('the omission note names a specific dropped file', /src\/f\d+\.js/.test(prompt.slice(prompt.indexOf('omitted'))));
 }
 
 // --- Issue #35: bot-authored / generated-data-only commits are skipped -----

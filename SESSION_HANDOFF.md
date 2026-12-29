@@ -1,6 +1,6 @@
 # Session Handoff — 2026-09-06
 
-*Last updated 2026-12-28 (the three weekly jobs moved into the hub; they need a deploy). "Start here" step 1 changed: the hub is moving to a new account, so read that step before deploying. The dated update notes below are cumulative — read them in order; the original 09-06 body is kept as the record of what prompted all of it, not as current status.*
+*Last updated 2026-12-29 (the hub's reviews: findings lost, answers in the wrong rows; needs a deploy). "Start here" step 1 changed: the hub is moving to a new account, so read that step before deploying. The dated update notes below are cumulative — read them in order; the original 09-06 body is kept as the record of what prompted all of it, not as current status.*
 
 Written for whoever (human or a fresh Claude Code session) picks this up next. Read the "Start here" section first — everything else is context for *why*, not things to do before that.
 
@@ -82,6 +82,13 @@ Written for whoever (human or a fresh Claude Code session) picks this up next. R
 > **Update (2026-12-29, evening): deploy-drift notices audited.** The hub's daily report had failed its job every day since 11-08 because the live code is behind main, which is the usual state between pushes.
 > - **The job is now green for "waiting for a push"** and red only when the live commit isn't on main, or merged code was never stamped. KOS has worked this way since 12-26.
 > - **Issue #78 stays open, correctly, until a hub reports the current code.** Revoking the old hub's token stops its reports, so nothing updates the issue between then and the new hub's first report: run `installDeployVersionReportTrigger()` there.
+
+> **Update (2026-12-29, night): why the hub never found anything.** An on-demand review led to the live queue sheet. Merged is not live: the old hub keeps these faults until a push, and the plan is still to move rather than push it.
+> - **Every finding was lost.** All five rows with a finding (one false finding about KOS code, one weak one about TSO copied to four rows) failed to parse, because Workspace turns `n@` into a link. The harvest now undoes that.
+> - **The old Flow writes one answer into several rows.** Seen for certain on 2026-12-28, when TSO's answer was logged for four repos. Answers now carry a `review_id`, and one in the wrong row is asked for again. **Owner step if a Flow is ever used on the new hub:** make its update step change the trigger row only. With `HUB_ANSWERS_QUEUE` there is no Flow and neither fault can happen.
+> - **The model saw little of each commit.** Of December's 54 commits with code, the typical one was 41% visible; with the new limits it is shown whole, and 32 to 36 of the 54 are.
+> - **Treat every "no findings" from before the new hub as "not reviewed".**
+> - **Still true:** the poller reviews only each repo's newest commit at each check, so commits between checks are skipped unless a merge commit carries them.
 
 ---
 

@@ -35,14 +35,18 @@
 //      decision-log, issue creation), now run by harvestReviewResults_()
 //      once a Flow has actually answered.
 
-const MAX_DIFF_CHARS = 12000;
+// The same helpers as api/autonomous_agent.js, kept identical by a test.
+// --- fitting the prompt ---
+// A model says "nothing found" just as calmly about code it was never shown,
+// so the diff gets most of the prompt. The whole prompt stays under a sheet
+// cell's documented 50,000 characters, because the queue keeps it in one.
+const MAX_PROMPT_CHARS = 49000;
+// The diff's share even if the hub's own standards files grow large.
+const MIN_DIFF_CHARS = 12000;
+// Below this, a file is named as left out instead of shown as a scrap.
+const MIN_FILE_CHARS = 1500;
+const MAX_LOCAL_LESSONS_CHARS = 8000;
 
-// Ported from api/autonomous_agent.js's issue #34/#35 fixes - see that
-// file's header comments on each constant for the full reasoning. Kept in
-// sync deliberately: this file is a platform port of the same decision
-// logic, not an independent implementation, so a fix here without the
-// matching fix there (or vice versa) is exactly the kind of two-copies
-// drift this project's own lessons.md already warns about elsewhere.
 const DOC_LIKE_EXTENSIONS = new Set(['.md', '.json', '.yml', '.yaml', '.txt']);
 
 function isDocLikeFile(filename) {
@@ -50,12 +54,54 @@ function isDocLikeFile(filename) {
   return idx !== -1 && DOC_LIKE_EXTENSIONS.has(filename.slice(idx).toLowerCase());
 }
 
-const PER_FILE_MAX_CHARS = 2000;
-
-function truncateFilePatch(patch, filename) {
-  if (patch.length <= PER_FILE_MAX_CHARS) return patch;
-  return patch.slice(0, PER_FILE_MAX_CHARS) + `\n[... ${filename} truncated at ${PER_FILE_MAX_CHARS} chars ...]`;
+// Cut at the end of a line: half a line reads as broken code, and was once
+// reported as a bug ("return o" for "return out").
+function cutAtLine(text, max) {
+  const end = text.lastIndexOf('\n', max);
+  return text.slice(0, end > 0 ? end : max);
 }
+
+// The diff text for `budget` characters. Code goes before docs and config. In
+// each group small files go in whole and the rest share what is left equally,
+// so one huge file can't push out the others. What is cut or left out is said.
+function fitPatches(files, budget) {
+  const NOTE_ROOM = 600;
+  let left = budget - NOTE_ROOM;
+  const shown = new Map();
+  const code = files.filter((f) => !isDocLikeFile(f.filename));
+  const docs = files.filter((f) => isDocLikeFile(f.filename));
+  [code, docs].forEach((group) => {
+    const bySize = group.slice().sort((a, b) => a.patch.length - b.patch.length);
+    bySize.forEach((f, i) => {
+      const head = `--- ${f.filename} (${f.status}) ---\n`;
+      const sharing = Math.max(1, Math.min(bySize.length - i, Math.floor(left / MIN_FILE_CHARS)));
+      const share = Math.floor(left / sharing) - 2; // the blank line between files
+      let piece = head + f.patch;
+      if (piece.length > share) {
+        if (share < MIN_FILE_CHARS - 2) return;
+        const note = `\n[... the rest of ${f.filename} is cut ...]`;
+        piece = head + cutAtLine(f.patch, share - head.length - note.length) + note;
+      }
+      shown.set(f, piece);
+      left -= piece.length + 2;
+    });
+  });
+  const pieces = code.concat(docs).filter((f) => shown.has(f)).map((f) => shown.get(f));
+  const omitted = files.filter((f) => !shown.has(f)).map((f) => f.filename);
+  if (omitted.length) {
+    const names = `${omitted.slice(0, 10).join(', ')}${omitted.length > 10 ? ', ...' : ''}`;
+    pieces.push(`[... ${omitted.length} file(s) omitted for space: ${names.slice(0, NOTE_ROOM - 60)} ...]`);
+  }
+  return pieces.join('\n\n');
+}
+
+// A lessons file grows at its end, so the newest entries are kept.
+function newestLessons(text) {
+  if (text.length <= MAX_LOCAL_LESSONS_CHARS) return text;
+  const tail = text.slice(-MAX_LOCAL_LESSONS_CHARS);
+  return '[... older entries left out ...]\n' + tail.slice(tail.indexOf('\n') + 1);
+}
+// --- end of fitting the prompt ---
 
 const BOT_AUTHOR_LOGINS = new Set(['github-actions[bot]', 'dependabot[bot]']);
 const EXCLUDED_DIFF_PATH_PREFIXES = ['exports/'];
@@ -444,7 +490,7 @@ function processRequest_(reqBody, {
   const localNorthStar = fetchOptionalRepoFile('NORTH_STAR.md');
   const localContext = (localLessons !== null || localNorthStar !== null)
     ? `
-      LOCAL LESSONS: ${localLessons !== null ? localLessons : '(none found)'}
+      LOCAL LESSONS: ${localLessons !== null ? newestLessons(localLessons) : '(none found)'}
       LOCAL NORTH STAR: ${localNorthStar !== null ? localNorthStar : '(none found)'}
     `
     : 'No local context found.';
@@ -478,7 +524,7 @@ function processRequest_(reqBody, {
     appendDecisionLogEntry(github, base64Encode, base64Decode, owner, repo, makeLogEntry({ mode, commitSha: latestCommitSha, outcome, ...extra }));
   };
 
-  let codeDiff = null;
+  let patchableFiles = [];
   let botOrGeneratedCommitSkip = false;
   if (latestCommitSha) {
     try {
@@ -494,37 +540,10 @@ function processRequest_(reqBody, {
       if (BOT_AUTHOR_LOGINS.has(commitAuthorLogin) || allFilesExcluded) {
         botOrGeneratedCommitSkip = true;
       } else {
-        const patchableFiles = changedFiles.filter(f => typeof f.patch === 'string' && f.patch.length > 0);
-
-        // Code files first, doc/config-like files last (issue #34).
-        const ordered = patchableFiles.slice().sort((a, b) => {
-          const aDoc = isDocLikeFile(a.filename), bDoc = isDocLikeFile(b.filename);
-          return aDoc === bDoc ? 0 : (aDoc ? 1 : -1);
-        });
-
-        const pieces = [];
-        const omittedFiles = [];
-        let runningLength = 0;
-        for (const f of ordered) {
-          const piece = `--- ${f.filename} (${f.status}) ---\n${truncateFilePatch(f.patch, f.filename)}`;
-          if (runningLength + piece.length + 2 > MAX_DIFF_CHARS) {
-            omittedFiles.push(f.filename);
-            continue;
-          }
-          pieces.push(piece);
-          runningLength += piece.length + 2;
-        }
-
-        const patches = pieces.join('\n\n');
-        if (patches.length > 0) {
-          codeDiff = omittedFiles.length > 0
-            ? patches + `\n\n[... ${omittedFiles.length} file(s) omitted to stay under ${MAX_DIFF_CHARS} chars: ` +
-              `${omittedFiles.slice(0, 10).join(', ')}${omittedFiles.length > 10 ? ', ...' : ''} ...]`
-            : patches;
-        }
+        patchableFiles = changedFiles.filter(f => typeof f.patch === 'string' && f.patch.length > 0);
       }
     } catch (e) {
-      codeDiff = null;
+      patchableFiles = [];
     }
   }
 
@@ -536,7 +555,7 @@ function processRequest_(reqBody, {
     };
   }
 
-  if (!codeDiff) {
+  if (patchableFiles.length === 0) {
     logOutcome('no_diff_skip');
     return { httpStatus: 200, body: { status: 'Skipped', reason: 'No usable code diff found for the latest commit', dryRun } };
   }
@@ -564,7 +583,8 @@ function processRequest_(reqBody, {
         .join('\n')
     : 'None yet.';
 
-  const prompt = `
+  const reviewId = reviewId_(mode, latestCommitSha);
+  const buildPrompt = (codeDiff) => `
     ROLE: Senior AI CTO. MODE: ${mode.toUpperCase()}.
     GLOBAL STANDARDS: ${universalLessons}
     GLOBAL NORTH STAR: ${globalNorthStar}
@@ -583,14 +603,20 @@ function processRequest_(reqBody, {
     If you find nothing worth reporting, set "has_findings" to false and
     leave "code_patch" and "value_impact.reasoning" as empty strings - do
     not invent an issue just to have something to say.
+    A "[... cut ...]" or "[... omitted ...]" line marks code you were not
+    shown: never report something as missing, unfinished or undefined because
+    of one.
     Respond with ONLY valid JSON, exactly this shape:
     {
       "has_findings": boolean,
       "action_summary": string,
       "code_patch": string,
-      "value_impact": { "reasoning": string }
+      "value_impact": { "reasoning": string },
+      "review_id": "${reviewId}"
     }
+    Copy "review_id" exactly as given.
   `;
+  const prompt = buildPrompt(fitPatches(patchableFiles, Math.max(MIN_DIFF_CHARS, MAX_PROMPT_CHARS - buildPrompt('').length)));
 
   // No direct AI call here (see review_queue.js's header comment for why:
   // this deployment target has GCP disabled account-wide, so an AI API key
@@ -625,6 +651,41 @@ function processRequest_(reqBody, {
   };
 }
 
+// Names one review. The prompt asks for it back, so an answer written into
+// another review's row is recognised (seen live 2026-12-28: a Flow wrote one
+// repo's finding into four repos' rows).
+function reviewId_(mode, commitSha) {
+  return `${mode}-${String(commitSha).slice(0, 12)}`;
+}
+
+// Workspace turns "name@" in a Flow's output into a link. In a patch that hits
+// the "n@" of "\\n@@", which left every finding with a patch as broken JSON.
+function undoFlowLinks_(text) {
+  return text.replace(/https:\/\/www\.google\.com\/url\?q=https:\/\/teams\.googleplex\.com\/([\w.+-]+)&sa=E&source=workflows/g, '$1@');
+}
+
+// The model's answer as { result }, or { problem } saying why it can't be
+// used. Pass an empty reviewId for a row whose prompt didn't ask for one.
+function readReviewAnswer_(rawContent, reviewId) {
+  let result;
+  try {
+    result = JSON.parse(undoFlowLinks_(rawContent));
+  } catch (parseError) {
+    result = null;
+  }
+  if (!result || typeof result !== 'object') return { problem: 'AI did not return valid JSON' };
+  if (reviewId && result.review_id !== reviewId) return { problem: 'The answer belongs to another review' };
+  const isNonEmptyString = (v) => typeof v === 'string' && v.trim().length > 0;
+  const isValidShape = result.has_findings === false || (
+    result.has_findings === true &&
+    isNonEmptyString(result.action_summary) &&
+    isNonEmptyString(result.code_patch) &&
+    result.value_impact &&
+    typeof result.value_impact === 'object' &&
+    isNonEmptyString(result.value_impact.reasoning));
+  return isValidShape ? { result } : { problem: 'AI response did not match the required shape' };
+}
+
 // finalizeReviewResult_ - the back half of the original inline processRequest_()
 // logic, run once a Studio Flow has actually answered (harvestReviewResults_(),
 // review_queue.js). Re-resolves the tenant/github client fresh from
@@ -634,7 +695,7 @@ function processRequest_(reqBody, {
 // original inline version - nothing about the decision logic changed, only
 // when it runs and where its input comes from (a queue row's
 // GeminiFullOutput, not a synchronous aiFetch response).
-function finalizeReviewResult_({ owner, repo, mode, commitSha, rawContent }, {
+function finalizeReviewResult_({ owner, repo, mode, commitSha, rawContent, reviewId = '' }, {
   githubFactory, hubGithub, base64Encode, base64Decode, config = {},
   dryRunOverride, spokesOverride, tenantsOverride
 }) {
@@ -658,30 +719,15 @@ function finalizeReviewResult_({ owner, repo, mode, commitSha, rawContent }, {
   // into GeminiFullOutput, no token-usage figures.
   recordUsage('review_run');
 
-  let result;
-  try {
-    result = JSON.parse(rawContent);
-  } catch (parseError) {
-    logOutcome('invalid_ai_response', { summary: 'AI did not return valid JSON' });
-    return { status: 'Skipped', reason: 'AI did not return valid JSON', raw: rawContent.slice(0, 500), dryRun };
+  const { result, problem } = readReviewAnswer_(rawContent, reviewId);
+  if (problem) {
+    logOutcome('invalid_ai_response', { summary: problem });
+    return { status: 'Skipped', reason: problem, raw: rawContent.slice(0, 500), dryRun };
   }
 
-  if (result.has_findings !== true) {
+  if (!result.has_findings) {
     logOutcome('no_findings');
     return { status: 'Skipped', reason: 'AI reported no findings', dryRun };
-  }
-
-  const isNonEmptyString = (v) => typeof v === 'string' && v.trim().length > 0;
-  const isValidShape =
-    isNonEmptyString(result.action_summary) &&
-    isNonEmptyString(result.code_patch) &&
-    result.value_impact &&
-    typeof result.value_impact === 'object' &&
-    isNonEmptyString(result.value_impact.reasoning);
-
-  if (!isValidShape) {
-    logOutcome('invalid_ai_response', { summary: 'AI response did not match the required shape' });
-    return { status: 'Skipped', reason: 'AI response did not match the required shape', raw: rawContent.slice(0, 500), dryRun };
   }
 
   const issueTitle = `CTO HUB: ${mode.toUpperCase()} Action`;

@@ -16,6 +16,7 @@
 import { loadGasGlobals } from './gas-test-harness.mjs';
 import { makeFakeSheet } from './gas-sheet-fakes.mjs';
 import { strict as assert } from 'assert';
+import { readFileSync } from 'fs';
 
 // LockService always reports the create-lock as contended, so a test with
 // no QUEUE_SHEET_ID and no reviewQueueSheet override reaches the "nothing
@@ -53,7 +54,7 @@ function unb64(str) {
 // repo via the same client instead of reading local disk.
 function makeFakeGithub({
   decisionLog = null, issuesCreatedToday = [], commitSha = 'abc123', diffFiles,
-  hubOwner = 'adamberneche-afk', hubRepo = 'Mothership', commitAuthorLogin, missingLocalFiles = []
+  hubOwner = 'adamberneche-afk', hubRepo = 'Mothership', commitAuthorLogin, missingLocalFiles = [], lessonsContent
 } = {}) {
   const calls = { issuesCreate: [], getContent: [], createOrUpdateFileContents: [] };
   let currentLog = decisionLog;
@@ -74,7 +75,7 @@ function makeFakeGithub({
         }
         if (path === 'lessons.md' || path === 'NORTH_STAR.md') {
           if (missingLocalFiles.includes(path)) throw Object.assign(new Error('404 not found'), { status: 404 });
-          return { data: { content: b64(`fake content of ${path}`) } };
+          return { data: { content: b64((path === 'lessons.md' && lessonsContent) || `fake content of ${path}`) } };
         }
         if (owner === hubOwner && repo === hubRepo && hubFiles.has(path)) {
           return { data: { content: b64('fake hub context') } };
@@ -526,7 +527,7 @@ function testNullQuotaMeansUnlimited() {
 
 function testDiffOrdersCodeFilesBeforeDocFilesWhenBothCantFit() {
   console.log('Issue #34: when the diff is too big to fit, a doc file yields its slot to a code file');
-  const hugeDocPatch = '+line\n'.repeat(5000);
+  const hugeDocPatch = '+line\n'.repeat(12000);
   const diffFiles = [
     { filename: 'DEPLOY_GUIDE.md', status: 'modified', patch: hugeDocPatch },
     { filename: 'src/real_logic.js', status: 'modified', patch: '@@ -1,1 +1,1 @@\n-buggy\n+fixed' }
@@ -544,7 +545,7 @@ function testDiffOrdersCodeFilesBeforeDocFilesWhenBothCantFit() {
 
 function testDiffCapsAnySingleFileSoItCannotStarveTheRest() {
   console.log("Issue #34: one file's patch is capped so it can't consume the whole budget alone");
-  const hugeCodePatch = '+line\n'.repeat(5000);
+  const hugeCodePatch = '+line\n'.repeat(12000);
   const diffFiles = [
     { filename: 'src/huge_file.js', status: 'modified', patch: hugeCodePatch },
     { filename: 'src/small_file.js', status: 'modified', patch: '@@ -1,1 +1,1 @@\n-old\n+distinctive_marker' }
@@ -556,14 +557,14 @@ function testDiffCapsAnySingleFileSoItCannotStarveTheRest() {
     { ...BASE_DEPS, githubFactory: makeFakeGithubFactory(github), reviewQueueSheet: sheet, dryRunOverride: true }
   );
   const prompt = lastQueuedPrompt(sheet);
-  check('the huge file is present but truncated', prompt.includes('src/huge_file.js') && prompt.includes('truncated'));
+  check('the huge file is present but truncated', prompt.includes('the rest of src/huge_file.js is cut'));
   check('the small file after it still made it in', prompt.includes('distinctive_marker'));
 }
 
 function testDiffNotesOmittedFilesWhenTheyDontFit() {
   console.log('Issue #34: files that genuinely cannot fit are named in an omission note, not silently dropped');
-  const diffFiles = Array.from({ length: 7 }, (_, i) => ({
-    filename: `src/${String.fromCharCode(97 + i)}.js`,
+  const diffFiles = Array.from({ length: 40 }, (_, i) => ({
+    filename: `src/f${i}.js`,
     status: 'modified',
     patch: '+line\n'.repeat(3000)
   }));
@@ -575,7 +576,53 @@ function testDiffNotesOmittedFilesWhenTheyDontFit() {
   );
   const prompt = lastQueuedPrompt(sheet);
   check('an omission note is present', prompt.includes('omitted'));
-  check('the omission note names a specific dropped file', /src\/[a-g]\.js/.test(prompt.slice(prompt.indexOf('omitted'))));
+  check('the omission note names a specific dropped file', /src\/f\d+\.js/.test(prompt.slice(prompt.indexOf('omitted'))));
+}
+
+function promptFor(options) {
+  const sheet = makeFakeSheet();
+  processRequest_(
+    { owner: 'o', repo: 'r', mode: 'debug', callerKey: 'generic-caller-key' },
+    { ...BASE_DEPS, githubFactory: makeFakeGithubFactory(makeFakeGithub(options)), reviewQueueSheet: sheet, dryRunOverride: true }
+  );
+  return lastQueuedPrompt(sheet);
+}
+
+function testPromptShowsMostOfACommitAndFitsACell() {
+  console.log('a typical commit is shown whole, and the prompt fits a sheet cell however big the commit and lessons.md are');
+  const lines = (tag, n) => Array.from({ length: n }, (_, i) => `+const ${tag}_${i} = ${i};`).join('\n');
+  const file = (name, n) => ({ filename: `src/${name}.js`, status: 'modified', patch: lines(name, n) });
+  const typical = promptFor({ diffFiles: [file('a', 200), file('b', 300), file('c', 100)] });
+  check('every line of three mid-sized files is there', ['a_199', 'b_299', 'c_99'].every((x) => typical.includes(x)) && !typical.includes('is cut ...]'));
+
+  const lessons = `- OLDEST lesson\n${'- a lesson\n'.repeat(12000)}- NEWEST lesson`;
+  const huge = promptFor({ lessonsContent: lessons, diffFiles: [file('small', 5), ...Array.from({ length: 40 }, (_, i) => file(`big${i}`, 4000))] });
+  check('the whole prompt fits in one cell', huge.length < 50000);
+  check('the newest lesson is kept and the oldest is not', huge.includes('NEWEST lesson') && !huge.includes('OLDEST lesson'));
+  check('the small file is whole', huge.includes('small_4 = 4;'));
+  check('files left out are counted', /\[\.\.\. \d+ file\(s\) omitted/.test(huge));
+  const lastLine = /([^\n]*)\n\[\.\.\. the rest of src\/big/.exec(huge);
+  check('a cut file ends on a whole line', !!lastLine && /^\+const big\d+_(\d+) = \1;$/.test(lastLine[1]));
+  check('the model is told not to report a cut as a bug', huge.includes('because\n    of one.'));
+}
+
+function testPromptFittingIsTheSameInBothHubs() {
+  console.log('the prompt-fitting helpers are the same text in gas/ and api/');
+  const block = (path) => readFileSync(new URL(path, import.meta.url), 'utf8').split('// --- fitting the prompt ---')[1]?.split('// --- end of fitting the prompt ---')[0];
+  check('identical', !!block('../gas/autonomous_agent.js') && block('../gas/autonomous_agent.js') === block('../api/autonomous_agent.js'));
+}
+
+// The text a Flow really wrote on 2026-12-28, shortened: "n@" became a link.
+function testAPatchMangledByAFlowIsStillAFinding() {
+  console.log('a finding whose patch header a Flow turned into a link is read, not thrown away');
+  const mangled = '{"has_findings": true, "action_summary": "Fix potential TypeError", "code_patch": "--- a.js\\n+++ a.js\\https://www.google.com/url?q=https://teams.googleplex.com/n&sa=E&source=workflows@ -98,3 +98,3 @@\\n-old\\n+new", "value_impact": {"reasoning": "why"}}';
+  const github = makeFakeGithub();
+  const result = finalizeReviewResult_(
+    { owner: 'o', repo: 'r', mode: 'debug', commitSha: 'abc123', rawContent: mangled },
+    { ...BASE_DEPS, githubFactory: makeFakeGithubFactory(github), dryRunOverride: true }
+  );
+  check('it is reported as a finding', result.status === 'DryRunFinding');
+  check('the patch header is restored', (result.wouldCreate?.body || '').includes('+++ a.js\n@@ -98,3 +98,3 @@\n-old'));
 }
 
 // --- Finalize half: finalizeReviewResult_() does everything the old --------
@@ -724,6 +771,9 @@ async function main() {
   testDiffOrdersCodeFilesBeforeDocFilesWhenBothCantFit();
   testDiffCapsAnySingleFileSoItCannotStarveTheRest();
   testDiffNotesOmittedFilesWhenTheyDontFit();
+  testPromptShowsMostOfACommitAndFitsACell();
+  testPromptFittingIsTheSameInBothHubs();
+  testAPatchMangledByAFlowIsStillAFinding();
   testFinalizeDryRunNeverCreatesIssue();
   testFinalizeRateCapBlocksAtLimit();
   testFinalizeRateCapAllowsUnderLimit();

@@ -185,19 +185,62 @@ function testHarvestReviewMarksThrownErrorsDistinctly() {
   const ctx = freshContext();
   const rqSheet = makeFakeSheet([
     ['Timestamp', 'Owner', 'Repo', 'Mode', 'CommitSha', 'ReadyStatus', 'PromptText', 'GeminiFullOutput'],
-    [new Date(), 'o', 'r', 'debug', 'sha1', 'EVALUATED', 'prompt', 'not valid json'],
+    [new Date(), 'o', 'r', 'debug', 'sha1', 'EVALUATED', 'prompt', JSON.stringify({ has_findings: false })]
   ]);
   const spreadsheet = makeFakeSpreadsheet({ ReviewQueue: rqSheet });
   ctx.SpreadsheetApp = makeFakeSpreadsheetApp({ 'sheet-1': spreadsheet });
-  // A github client whose getContent always throws mid-decision-log-write
-  // would be a real thrown error, but invalid JSON itself is handled
-  // cleanly by finalizeReviewResult_ (returns Skipped, not a throw) - so to
-  // actually exercise the ERROR_HARVEST_FAILED path, force githubFactory
-  // itself to throw (a plausible real failure: a revoked credential).
+  // A plausible real failure: a revoked credential.
   const throwingFactory = () => { throw new Error('credential revoked'); };
   const result = ctx.harvestReviewResults_({ ...BASE_DEPS, githubFactory: throwingFactory, hubGithub: {}, config: { queueSheetId: 'sheet-1' } });
   check('nothing counted as harvested', result.harvested === 0);
   check('row marked ERROR_HARVEST_FAILED', rqSheet._rows[1][5] === 'ERROR_HARVEST_FAILED');
+}
+
+const RQ_HEAD = ['Timestamp', 'Owner', 'Repo', 'Mode', 'CommitSha', 'ReadyStatus', 'PromptText', 'GeminiFullOutput'];
+const minsAgo = (n) => new Date(Date.now() - n * 60000);
+
+// One harvest over `rows`. Returns the sheet's rows and the outcomes logged.
+function harvestRows(rows) {
+  const ctx = freshContext();
+  const sheet = makeFakeSheet([RQ_HEAD, ...rows]);
+  ctx.SpreadsheetApp = makeFakeSpreadsheetApp({ 'sheet-1': makeFakeSpreadsheet({ ReviewQueue: sheet }) });
+  const github = makeFakeGithubForFinalize();
+  const result = ctx.harvestReviewResults_({ ...BASE_DEPS, githubFactory: () => github, hubGithub: github, config: { queueSheetId: 'sheet-1', dryRunMode: 'true' } });
+  const logged = github.calls.createOrUpdateFileContents.filter((w) => w.path === 'ai_decision_log.json')
+    .map((w) => JSON.parse(Buffer.from(w.content, 'base64').toString()).pop());
+  return { result, rows: sheet._rows.slice(1), logged };
+}
+const answerFor = (id) => JSON.stringify({ has_findings: false, action_summary: '', code_patch: '', value_impact: { reasoning: '' }, review_id: id });
+
+function testAnUnusableAnswerIsAskedForAgain() {
+  console.log('an unusable answer, or one for another review, is asked for again; only a late one is logged as invalid');
+  const row = (mins, output) => [minsAgo(mins), 'o', 'r', 'debug', 'aaa', 'EVALUATED', 'copy "review_id": "debug-aaa"', output];
+  for (const [what, output] of [['broken JSON', 'not json'], ["another review's answer", answerFor('debug-bbb')], ['no id', JSON.stringify({ has_findings: false })], ['no verdict', '{"review_id":"debug-aaa"}']]) {
+    const early = harvestRows([row(10, output)]);
+    check(`${what}: back to READY with the output cleared`, early.rows[0][5] === 'READY' && early.rows[0][7] === '');
+    check(`${what}: nothing logged yet`, early.logged.length === 0 && early.result.retried === 1);
+    const late = harvestRows([row(100, output)]);
+    check(`${what}, too old: logged as invalid, never as no findings`, late.logged.length === 1 && late.logged[0].outcome === 'invalid_ai_response' && late.rows[0][5] === 'HARVESTED');
+  }
+  check('its own answer is taken', harvestRows([row(10, answerFor('debug-aaa'))]).logged[0]?.outcome === 'no_findings');
+  const older = harvestRows([[minsAgo(10), 'o', 'r', 'debug', 'aaa', 'EVALUATED', 'a prompt from before ids', JSON.stringify({ has_findings: false })]]);
+  check('a row queued before prompts carried an id still harvests', older.logged[0]?.outcome === 'no_findings');
+}
+
+function testAFlowThatCopiesOneAnswerToEveryRow() {
+  console.log('a Flow that writes one answer into every waiting row: each harvest settles one, and no repo gets another\'s answer');
+  const shas = ['aaa', 'bbb', 'ccc'];
+  let rows = shas.map((sha) => [minsAgo(1), 'o', sha, 'debug', sha, 'READY', `copy "review_id": "debug-${sha}"`, '']);
+  const logged = [];
+  for (let round = 0; round < 3; round++) {
+    const first = rows.find((r) => r[5] === 'READY');
+    rows = rows.map((r) => (r[5] === 'READY' ? [...r.slice(0, 5), 'EVALUATED', r[6], answerFor(`debug-${first[4]}`)] : r));
+    const h = harvestRows(rows);
+    rows = h.rows;
+    logged.push(...h.logged.map((e) => `${e.commitSha} ${e.outcome}`));
+    check(`round ${round + 1}: one settled`, h.result.harvested === 1 && h.result.retried === 2 - round);
+  }
+  check('each review settled once, on its own answer', logged.join() === shas.map((x) => `${x} no_findings`).join());
 }
 
 function makeFakeGithubForFinalize() {
@@ -568,6 +611,8 @@ function main() {
   testHarvestReviewMarksEmptyOutputAsError();
   testHarvestReviewCallsFinalizeAndMarksHarvested();
   testHarvestReviewMarksThrownErrorsDistinctly();
+  testAnUnusableAnswerIsAskedForAgain();
+  testAFlowThatCopiesOneAnswerToEveryRow();
   testLivenessDistinguishesNeverAnsweredFromSlowFromAnswered();
   testLivenessCatchesARowStuckAtReadyWithRealOutput();
   testLearningQueueLivenessSameShape();
