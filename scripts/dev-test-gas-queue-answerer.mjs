@@ -52,7 +52,7 @@ function setup({ review = [], learning = [], props = {}, model = () => says(NOTH
       MailApp: { sendEmail: (to, subject, body) => mail.push({ to, subject, body }) },
       UrlFetchApp: {
         fetch: (url, options) => {
-          if (url.startsWith('https://api.github.com')) throw new Error('GitHub is not part of this test');
+          if (url.startsWith('https://api.github.com/')) throw new Error('GitHub is not part of this test');
           calls.push({ url, options, body: options.payload && JSON.parse(options.payload) });
           return model(calls[calls.length - 1].body && calls[calls.length - 1].body.messages[0].content, calls.length);
         }
