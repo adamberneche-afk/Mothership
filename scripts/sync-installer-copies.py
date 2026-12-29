@@ -72,8 +72,6 @@ TRACKED_PATHS = [
     "api/autonomous_agent.js",
     "api/recursive_learning.js",
     "scripts/doctor.js",
-    ".github/workflows/self-reflect.yml",
-    ".github/workflows/recursive-learning.yml",
     ".github/workflows/doctor.yml",
     "package.json",
     ".gitignore",

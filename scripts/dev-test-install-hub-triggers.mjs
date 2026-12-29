@@ -26,7 +26,7 @@ function fakeScriptApp(existing = []) {
   const builder = (fn) => {
     const b = {
       timeBased: () => b, everyMinutes: () => b, everyHours: () => b, everyDays: () => b,
-      onWeekDay: () => b, atHour: () => b,
+      onWeekDay: () => b, onMonthDay: () => b, atHour: () => b,
       create: () => { handlers.push(fn); return {}; }
     };
     return b;
@@ -53,24 +53,24 @@ function hubContext({ adminToken = 'tok-1', existing = [] } = {}) {
 
 const ALL_HANDLERS = ['runHarvestReviewResults', 'runHarvestLearningResults', 'runReportDeployVersionNow',
   'pollSpokesDebug', 'pollSpokesHunt', 'pollSpokesRefactor', 'checkFlowsAnswering',
-  'publishWeeklyHealthReport', 'collectIssueFeedback', 'pruneDecisionLogs'];
+  'publishWeeklyHealthReport', 'collectIssueFeedback', 'pruneDecisionLogs', 'runMonthlyLearning'];
 
 function testInstallsEveryHubTriggerOnce() {
-  console.log('installHubTriggers installs all ten hub triggers, then nothing on a second call');
+  console.log('installHubTriggers installs all eleven hub triggers, then nothing on a second call');
   const { ctx, ScriptApp } = hubContext();
   const first = ctx.installHubTriggers('tok-1');
-  check('ten installed', first.installed.length === 10);
+  check('eleven installed', first.installed.length === 11);
   check('every expected handler present', ALL_HANDLERS.every((h) => first.present.includes(h)));
   const second = ctx.installHubTriggers('tok-1');
   check('second call installs none', second.installed.length === 0);
-  check('no duplicates', ScriptApp._handlers.length === 10);
+  check('no duplicates', ScriptApp._handlers.length === 11);
 }
 
 function testReportsOnlyWhatItAdded() {
   console.log('a hub that already has some triggers reports only the new ones');
   const { ctx } = hubContext({ existing: ['runHarvestReviewResults', 'runHarvestLearningResults'] });
   const r = ctx.installHubTriggers('tok-1');
-  check('eight installed', r.installed.length === 8 && !r.installed.includes('runHarvestReviewResults'));
+  check('nine installed', r.installed.length === 9 && !r.installed.includes('runHarvestReviewResults'));
 }
 
 function testRejectsWrongOrMissingToken() {
@@ -103,7 +103,7 @@ function testDoPostRoutesAndMapsUnauthorized() {
     });
   const ok = JSON.parse(ctx.doPost({ parameter: { endpoint: 'install-triggers' }, postData: { contents: JSON.stringify({ adminToken: 'tok-1' }) } })._text);
   check('_httpStatus 200', ok._httpStatus === 200);
-  check('reports ten installed', ok.installed.length === 10);
+  check('reports eleven installed', ok.installed.length === 11);
   const bad = JSON.parse(ctx.doPost({ parameter: { endpoint: 'install-triggers' }, postData: { contents: JSON.stringify({ adminToken: 'nope' }) } })._text);
   check('_httpStatus 401', bad._httpStatus === 401 && bad.error === 'Unauthorized');
   check('the 401 lists no triggers', bad.installed === undefined);

@@ -448,7 +448,7 @@ const FIXTURE_MARKER = '_fixture';
 // installReviewQueueFixture_/installLearningQueueFixture_ - installable
 // known-good test data, so a human building a Flow against this sheet has
 // something to point its first test run at without waiting for real
-// call-hub.yml traffic or a monthly recursive-learning run. Idempotent:
+// reviews or a monthly learning run. Idempotent:
 // checks for an existing fixture row first, never appends a second one.
 //
 // The review fixture's safety doesn't depend on how it's answered: Owner/

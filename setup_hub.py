@@ -3175,46 +3175,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
 }"""
         },
 
-        # 4. AUTOMATION (GitHub Actions workflows - self-reflect, maintenance,
-        # recursive learning). Without these, api/*.js and
-        # scripts/*.js above are never actually invoked on any schedule - a
-        # freshly-scaffolded hub would otherwise deploy successfully to Vercel
-        # and sit there completely inert.
-        {
-            "path": ".github/workflows/self-reflect.yml",
-            "content": """name: Hub Self-Reflection
-on:
-  schedule:
-    - cron: '0 0 * * 0'  # Weekly at midnight UTC
-  workflow_dispatch:
-
-jobs:
-  self-check:
-    runs-on: ubuntu-latest
-    # No checkout and no GitHub API call: this job only curls the hub, so
-    # the built-in token gets no scopes at all.
-    permissions: {}
-    steps:
-      - name: Ping Hub for self-analysis
-        env:
-          # GLOBAL_GITHUB_TOKEN is still not needed here - the hub
-          # authenticates to GitHub server-side using its own Script
-          # Property, not anything the caller sends.
-          APPS_SCRIPT_URL: ${{ secrets.APPS_SCRIPT_URL }}
-          # Mothership maps to the "default" tenant just like every other
-          # spoke - see call-hub.apps-script.example.yml's own comment on
-          # why this is now required, not optional.
-          TENANT_CALLER_KEY: ${{ secrets.TENANT_CALLER_KEY }}
-        run: |
-          curl --fail-with-body -sS -X POST "${APPS_SCRIPT_URL}?endpoint=autonomous_agent" \\
-            -H "Content-Type: application/json" \\
-            -d '{
-              "owner": "${{ github.repository_owner }}",
-              "repo": "${{ github.event.repository.name }}",
-              "mode": "refactor",
-              "callerKey": "${{ secrets.TENANT_CALLER_KEY }}"
-            }'"""
-        },
+        # 4. AUTOMATION (GitHub Actions workflows, all run by hand). Nothing
+        # here runs on a schedule: the scheduled reviews, weekly jobs and
+        # monthly learning run are timers inside the Apps Script hub (gas/).
         {
             "path": ".github/workflows/doctor.yml",
             "content": """name: Doctor
@@ -3262,44 +3225,6 @@ jobs:
           AI_API_KEY: ${{ secrets.AI_API_KEY }}
           AI_BASE_URL: ${{ secrets.AI_BASE_URL }}
         run: node scripts/doctor.js"""
-        },
-
-        {
-            "path": ".github/workflows/recursive-learning.yml",
-            "content": """# Targets the Apps Script deployment, not Vercel. This was the last live
-# workflow still pointing at the retired Vercel URL; gas/recursive-learning.
-# apps-script.example.yml is the template it was brought over from.
-#
-# ?endpoint=recursive_learning is operator-only: the hub refuses it (401)
-# unless the POST body carries `adminToken` equal to the hub's
-# ADMIN_SETTINGS_TOKEN Script Property - the same token and the same check
-# as ?endpoint=install-triggers (gas/settings.js, requireAdminToken_). It
-# reads this repo's ADMIN_SETTINGS_TOKEN secret, the one
-# deploy-apps-script.yml already uses. jq builds the body so the token is
-# never spliced into JSON or the command line by hand.
-name: Recursive Learning
-
-on:
-  schedule:
-    - cron: '0 0 1 * *'  # Monthly, 1st of the month at midnight UTC
-  workflow_dispatch:
-
-jobs:
-  aggregate:
-    runs-on: ubuntu-latest
-    # No checkout and no GitHub API call: this job only curls the hub, so
-    # the built-in token gets no scopes at all.
-    permissions: {}
-    steps:
-      - name: Ping Hub for cross-spoke aggregation
-        env:
-          APPS_SCRIPT_URL: ${{ secrets.APPS_SCRIPT_URL }}
-          ADMIN_SETTINGS_TOKEN: ${{ secrets.ADMIN_SETTINGS_TOKEN }}
-        run: |
-          jq -n --arg t "$ADMIN_SETTINGS_TOKEN" '{adminToken: $t}' \\
-            | curl --fail-with-body -sS -X POST "${APPS_SCRIPT_URL}?endpoint=recursive_learning" \\
-                -H "Content-Type: application/json" \\
-                --data-binary @-"""
         },
 
         # Operator-driven, workflow_dispatch-only tenant provisioning.

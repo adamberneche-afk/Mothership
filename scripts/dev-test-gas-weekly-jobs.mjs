@@ -1,12 +1,12 @@
 // Local verification harness for gas/weekly_jobs.js - the weekly health
-// report, issue-feedback and log-pruning jobs. Runs the real files against one fake
+// report, issue-feedback and log-pruning jobs, and the monthly learning run. Runs the real files against one fake
 // GitHub that keeps its files, issues and commits between runs, so a second
 // run sees what the first one wrote.
 //
 // Usage: node scripts/dev-test-gas-weekly-jobs.mjs
 
 import { loadGasGlobals } from './gas-test-harness.mjs';
-import { makeFakeLogger } from './gas-sheet-fakes.mjs';
+import { makeFakeLogger, makeFakeSheet } from './gas-sheet-fakes.mjs';
 
 let failures = 0;
 function check(name, condition) {
@@ -102,7 +102,7 @@ function makeProps(initial = {}) {
   return { getProperty: (k) => (store[k] !== undefined ? store[k] : null), setProperty: (k, v) => { store[k] = String(v); } };
 }
 
-const FILES = ['constants.js', 'github.js', 'review_queue.js', 'autonomous_agent.js', 'spoke_poller.js', 'weekly_jobs.js'];
+const FILES = ['constants.js', 'github.js', 'review_queue.js', 'autonomous_agent.js', 'spoke_poller.js', 'recursive_learning.js', 'weekly_jobs.js'];
 const freshContext = (seed = {}) => loadGasGlobals(...FILES, { Logger: makeFakeLogger(), ...seed });
 
 function deps(github, extra = {}) {
@@ -284,6 +284,31 @@ console.log('prune: a log or archive that cannot be read fails the run and chang
   check('nothing was written', g.commits.length === 0 && g.log('o/a').length === 4);
 }
 
+console.log('learning: one prompt per tenant, from active spokes only');
+{
+  const g = makeGithub({ files: { 'o/a:lessons.md': 'Lesson from a', 'o/b:lessons.md': 'Lesson from b', 'o/old:lessons.md': 'Lesson from old' } });
+  const sheet = makeFakeSheet();
+  const spokes = [...SPOKES, { tenantId: 't', owner: 'o', repo: 'old', status: 'archived' }];
+  const d = deps(g, { learningQueueSheet: sheet, spokesOverride: spokes });
+  const record = ctx.runWeeklyJob_('learning', ctx.runLearning_, d);
+  check('one row is queued for the tenant', sheet._rows.length === 1 && sheet._rows[0][2] === 't' && sheet._rows[0][3] === 'READY');
+  check('it carries both active spokes and not the archived one', /Lesson from a/.test(sheet._rows[0][4]) && /Lesson from b/.test(sheet._rows[0][4]) && !/Lesson from old/.test(sheet._rows[0][4]));
+  check('the run is recorded', record.results[0].queued && record.sharedPool === 'Skipped' && !!JSON.parse(d.props.getProperty('WEEKLY_JOBS_STATUS')).learning.at);
+  check('nothing is written to GitHub', g.commits.length === 0);
+}
+
+console.log('learning: a run that queued nothing is an error, not a quiet skip');
+{
+  const run = (d) => thrownBy(() => ctx.runWeeklyJob_('learning', ctx.runLearning_, d));
+  const sheet = makeFakeSheet();
+  const unread = makeGithub({ failing: { 'hub/h': 401 } });
+  check('an unreadable registry', /spokes\.json.*401/.test(run(deps(unread, { learningQueueSheet: sheet, spokesOverride: undefined }))));
+  check('a tenant whose credential does not resolve, by name', /failed: t: Could not resolve/.test(run(deps(makeGithub(), { learningQueueSheet: sheet, tenantsOverride: [{ tenantId: 't', githubCredentialRef: 'env:MISSING' }] }))));
+  check('no queue Sheet', /No queue spreadsheet/.test(run(deps(makeGithub(), { config: { hubOwner: 'hub', hubRepo: 'h' } }))));
+  check('none of them queued a row', sheet._rows.length === 0);
+  check('a hub with no active spokes is not an error', run(deps(makeGithub(), { learningQueueSheet: sheet, spokesOverride: [] })) === null);
+}
+
 console.log('status: each job keeps its own last run, and a good run clears the error');
 {
   const d = deps(makeGithub({ failing: { 'o/a': 500 } }));
@@ -309,7 +334,7 @@ console.log('the trigger handlers: real wiring, locked, and closed to visitors')
   });
   let released = 0;
   const load = (over) => loadGasGlobals('Code.js', ...FILES, { Logger: makeFakeLogger(), ...seed(over) });
-  const handlers = ['publishWeeklyHealthReport', 'collectIssueFeedback', 'pruneDecisionLogs'];
+  const handlers = ['publishWeeklyHealthReport', 'collectIssueFeedback', 'pruneDecisionLogs', 'runMonthlyLearning'];
 
   for (const h of handlers) {
     const before = released;

@@ -66,8 +66,9 @@ The last row is a rule, not a convenience: the new account never gets access to 
 3. Create a fine-grained GitHub token limited to the hub's repos: Contents, Issues and Pull requests, read and write.
 4. Create the Apps Script project, push `gas/`, deploy the web app, and set the three new secrets. Follow README's "Alternative: Deploy Without Vercel", steps 1 to 5. **Create the project in an empty folder, not in `gas/`,** or `clasp` replaces our web app settings with blank ones.
 5. Set `AI_API_KEY`, `AI_MODEL` and `AI_BASE_URL`, run `runQueueAnswererCheckNow`, and once it answers set `HUB_ANSWERS_QUEUE` to `true`.
-6. Run the hub's checks: `runReviewQueueCanaryNow`, `pollSpokesDebug`, `showSpokePollStatus`, `runReportDeployVersionNow`. The last one, on a match, closes issue #78.
-7. In the old account, delete the old hub's triggers and archive its deployment.
+6. Install the timers. Nothing runs on its own without them. In the editor, run once each: `installReviewQueueTriggers`, `installSpokePollerTriggers`, `installWeeklyJobTriggers`, `installFlowMonitorTrigger` and `installDeployVersionReportTrigger`. (A deploy that calls `?endpoint=install-triggers` does all five.)
+7. Run the hub's checks: `runReviewQueueCanaryNow`, `pollSpokesDebug`, `showSpokePollStatus`, `runReportDeployVersionNow`. The last one, on a match, closes issue #78.
+8. In the old account, delete the old hub's triggers and archive its deployment.
 
 This replaces "Start here" step 1 in the handoff. **Deploying the old hub once more buys nothing** if it is about to be retired.
 
