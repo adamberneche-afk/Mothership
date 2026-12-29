@@ -131,7 +131,7 @@ function fitLessonsIntoPrompt_(lessons, render) {
   return render(fitted);
 }
 
-function buildTenantLearningPrompt_({ tenantId, tenantSpokes, github, base64Decode, universalLessons, globalNorthStar }) {
+function buildTenantLearningPrompt_({ tenantId, tenantSpokes, github, base64Decode, universalLessons, globalNorthStar, requestId }) {
   const perSpokeContext = [];
   for (const spoke of tenantSpokes) {
     const lessons = safeGetTextContent(github, base64Decode, spoke.owner, spoke.repo, 'lessons.md');
@@ -183,13 +183,15 @@ function buildTenantLearningPrompt_({ tenantId, tenantSpokes, github, base64Deco
       "has_proposal": boolean,
       "reasoning": string,
       "universal_lessons_patch": string,
-      "north_star_patch": string
+      "north_star_patch": string,
+      "request_id": "${requestId}"
     }
+    Copy "request_id" exactly as given.
   `;
   return fitLessonsIntoPrompt_(perSpokeContext.map((s) => s.lessons), render);
 }
 
-function buildSharedPoolLearningPrompt_({ sharedPoolSpokes, tenants, githubFactory, base64Decode, config, universalLessons, globalNorthStar }) {
+function buildSharedPoolLearningPrompt_({ sharedPoolSpokes, tenants, githubFactory, base64Decode, config, universalLessons, globalNorthStar, requestId }) {
   const labelToSpoke = {};
   const perSpokeContext = [];
   for (let i = 0; i < sharedPoolSpokes.length; i++) {
@@ -264,8 +266,10 @@ function buildSharedPoolLearningPrompt_({ sharedPoolSpokes, tenants, githubFacto
       "reasoning": string,
       "supporting_contributors": string[],
       "universal_lessons_patch": string,
-      "north_star_patch": string
+      "north_star_patch": string,
+      "request_id": "${requestId}"
     }
+    Copy "request_id" exactly as given.
   `;
 
   return { prompt: fitLessonsIntoPrompt_(perSpokeContext.map((s) => s.lessons), render), labelToSpoke };
@@ -286,7 +290,28 @@ function buildSharedPoolLearningPrompt_({ sharedPoolSpokes, tenants, githubFacto
 // opt-in list changed - so that mapping is passed in from the queue row's
 // own persisted ContextJson instead (see review_queue.js's LQ schema).
 
-function finalizeTenantLearning_({ tenantId, rawContent }, { githubFactory, hubGithub, base64Encode, base64Decode, config, dryRunOverride, spokesOverride, tenantsOverride, hubOwner, hubRepo }) {
+// The model's answer as { result }, or { problem } saying why it can't be
+// used, as readReviewAnswer_ (autonomous_agent.js) does for reviews. Pass an
+// empty requestId for a row whose prompt didn't ask for one.
+function readLearningAnswer_(rawContent, kind, requestId) {
+  let result;
+  try {
+    result = JSON.parse(undoFlowLinks_(String(rawContent || '')));
+  } catch (parseError) {
+    result = null;
+  }
+  if (!result || typeof result !== 'object') return { problem: 'AI did not return valid JSON' };
+  if (requestId && result.request_id !== requestId) return { problem: 'The answer belongs to another request' };
+  const isNonEmptyString = (v) => typeof v === 'string' && v.trim().length > 0;
+  const isValidShape = result.has_proposal === false || (
+    result.has_proposal === true &&
+    isNonEmptyString(result.reasoning) &&
+    (isNonEmptyString(result.universal_lessons_patch) || isNonEmptyString(result.north_star_patch)) &&
+    (kind !== 'shared_pool' || (Array.isArray(result.supporting_contributors) && result.supporting_contributors.length > 0)));
+  return isValidShape ? { result } : { problem: 'AI response did not match the required shape' };
+}
+
+function finalizeTenantLearning_({ tenantId, rawContent, requestId = '' }, { githubFactory, hubGithub, base64Encode, base64Decode, config, dryRunOverride, spokesOverride, tenantsOverride, hubOwner, hubRepo }) {
   const HUB_OWNER = hubOwner || config.hubOwner || DEFAULT_HUB_OWNER;
   const HUB_REPO = hubRepo || config.hubRepo || DEFAULT_HUB_REPO;
   const dryRun = dryRunOverride !== undefined ? dryRunOverride : config.dryRunMode !== 'false';
@@ -296,28 +321,12 @@ function finalizeTenantLearning_({ tenantId, rawContent }, { githubFactory, hubG
   const tenantSpokes = groupSpokesByTenantRL(spokes)[tenantId] || [];
   const tenant = findTenantRL(tenantId, tenants);
 
-  if (typeof rawContent !== 'string' || rawContent.trim().length === 0) {
-    return { tenantId, status: 'Skipped', reason: 'AI returned no content', dryRun };
-  }
-
-  let result;
-  try {
-    result = JSON.parse(rawContent);
-  } catch (parseError) {
-    return { tenantId, status: 'Skipped', reason: 'AI did not return valid JSON', raw: rawContent.slice(0, 500), dryRun };
-  }
-
-  if (result.has_proposal !== true) {
+  const { result, problem } = readLearningAnswer_(rawContent, 'tenant', requestId);
+  if (problem) return { tenantId, status: 'Skipped', reason: problem, raw: String(rawContent).slice(0, 500), dryRun };
+  if (!result.has_proposal) {
     return { tenantId, status: 'Skipped', reason: 'AI found no cross-spoke pattern worth proposing', dryRun };
   }
-
   const isNonEmptyString = (v) => typeof v === 'string' && v.trim().length > 0;
-  const hasAnyPatch = isNonEmptyString(result.universal_lessons_patch) || isNonEmptyString(result.north_star_patch);
-  const isValidShape = isNonEmptyString(result.reasoning) && hasAnyPatch;
-
-  if (!isValidShape) {
-    return { tenantId, status: 'Skipped', reason: 'AI response did not match the required shape', raw: rawContent.slice(0, 500), dryRun };
-  }
 
   if (dryRun) {
     return { tenantId, status: 'DryRunProposal', dryRun: true, proposal: result };
@@ -369,34 +378,18 @@ function finalizeTenantLearning_({ tenantId, rawContent }, { githubFactory, hubG
   return { tenantId, status: 'Success', dryRun: false, pullRequestUrl: pr.data.html_url };
 }
 
-function finalizeSharedPoolLearning_({ rawContent, labelToSpoke }, { hubGithub, base64Encode, config, dryRunOverride, hubOwner, hubRepo }) {
+function finalizeSharedPoolLearning_({ rawContent, labelToSpoke, requestId = '' }, { hubGithub, base64Encode, config, dryRunOverride, hubOwner, hubRepo }) {
   const HUB_OWNER = hubOwner || config.hubOwner || DEFAULT_HUB_OWNER;
   const HUB_REPO = hubRepo || config.hubRepo || DEFAULT_HUB_REPO;
   const dryRun = dryRunOverride !== undefined ? dryRunOverride : config.dryRunMode !== 'false';
 
-  if (typeof rawContent !== 'string' || rawContent.trim().length === 0) {
-    return { pool: 'shared', status: 'Skipped', reason: 'AI returned no content', dryRun };
-  }
-
-  let result;
-  try {
-    result = JSON.parse(rawContent);
-  } catch (parseError) {
-    return { pool: 'shared', status: 'Skipped', reason: 'AI did not return valid JSON', raw: rawContent.slice(0, 500), dryRun };
-  }
-
-  if (result.has_proposal !== true) {
+  const { result, problem } = readLearningAnswer_(rawContent, 'shared_pool', requestId);
+  if (problem) return { pool: 'shared', status: 'Skipped', reason: problem, raw: String(rawContent).slice(0, 500), dryRun };
+  if (!result.has_proposal) {
     return { pool: 'shared', status: 'Skipped', reason: 'AI found no cross-organization pattern worth proposing', dryRun };
   }
-
   const isNonEmptyStringSP = (v) => typeof v === 'string' && v.trim().length > 0;
-  const hasAnyPatch = isNonEmptyStringSP(result.universal_lessons_patch) || isNonEmptyStringSP(result.north_star_patch);
-  const citedLabels = Array.isArray(result.supporting_contributors) ? result.supporting_contributors : [];
-  const isValidShape = isNonEmptyStringSP(result.reasoning) && hasAnyPatch && citedLabels.length > 0;
-
-  if (!isValidShape) {
-    return { pool: 'shared', status: 'Skipped', reason: 'AI response did not match the required shape', raw: rawContent.slice(0, 500), dryRun };
-  }
+  const citedLabels = result.supporting_contributors;
 
   if (!citedEvidenceMeetsBarRL(citedLabels, labelToSpoke)) {
     return { pool: 'shared', status: 'Skipped', reason: 'Cited evidence does not meet the cross-organization bar (needs 2+ distinct tenants, or 3+ distinct repos within one tenant)', dryRun };
@@ -452,12 +445,12 @@ function finalizeSharedPoolLearning_({ rawContent, labelToSpoke }, { hubGithub, 
 
 // finalizeLearningResult_ - dispatches a harvested LearningQueue row to the
 // right finalizer by Kind. Called by harvestLearningResults_() (review_queue.js).
-function finalizeLearningResult_({ kind, tenantId, rawContent, contextJson }, deps) {
+function finalizeLearningResult_({ kind, tenantId, rawContent, contextJson, requestId = '' }, deps) {
   if (kind === 'shared_pool') {
     const labelToSpoke = contextJson ? JSON.parse(contextJson) : {};
-    return finalizeSharedPoolLearning_({ rawContent, labelToSpoke }, deps);
+    return finalizeSharedPoolLearning_({ rawContent, labelToSpoke, requestId }, deps);
   }
-  return finalizeTenantLearning_({ tenantId, rawContent }, deps);
+  return finalizeTenantLearning_({ tenantId, rawContent, requestId }, deps);
 }
 
 // The actual logic, factored out of the Apps Script entry point (Code.js)
@@ -540,8 +533,9 @@ function runRecursiveLearning_(reqBody, {
     }
     const github = githubFactory(spokeToken);
 
-    const promptText = buildTenantLearningPrompt_({ tenantId, tenantSpokes, github, base64Decode, universalLessons, globalNorthStar });
-    enqueueLearningRow_(sheet, { kind: 'tenant', tenantId, promptText });
+    const requestId = newRequestId_('learn');
+    const promptText = buildTenantLearningPrompt_({ tenantId, tenantSpokes, github, base64Decode, universalLessons, globalNorthStar, requestId });
+    enqueueLearningRow_(sheet, { kind: 'tenant', tenantId, promptText, requestId });
     results.push({ tenantId, status: 'Queued', reason: 'Queued for native Workspace inference; harvestLearningResults_() opens the proposal PR once a Flow has answered', dryRun });
   }
 
@@ -560,10 +554,11 @@ function runRecursiveLearning_(reqBody, {
   } else if (!poolCouldSatisfyEvidenceBarRL(sharedPoolSpokes)) {
     sharedPoolResult = { pool: 'shared', status: 'Skipped', reason: 'Not enough opted-in spokes yet to meet the cross-organization evidence bar', dryRun };
   } else {
+    const requestId = newRequestId_('learn');
     const { prompt: sharedPromptText, labelToSpoke } = buildSharedPoolLearningPrompt_({
-      sharedPoolSpokes, tenants, githubFactory, base64Decode, config, universalLessons, globalNorthStar
+      sharedPoolSpokes, tenants, githubFactory, base64Decode, config, universalLessons, globalNorthStar, requestId
     });
-    enqueueLearningRow_(sheet, { kind: 'shared_pool', tenantId: 'shared_pool', promptText: sharedPromptText, contextJson: JSON.stringify(labelToSpoke) });
+    enqueueLearningRow_(sheet, { kind: 'shared_pool', tenantId: 'shared_pool', promptText: sharedPromptText, contextJson: JSON.stringify(labelToSpoke), requestId });
     sharedPoolResult = { pool: 'shared', status: 'Queued', reason: 'Queued for native Workspace inference; harvestLearningResults_() opens the proposal PR once a Flow has answered', dryRun };
   }
 

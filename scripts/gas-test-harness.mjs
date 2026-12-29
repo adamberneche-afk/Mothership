@@ -36,7 +36,8 @@ export function loadGasGlobals(...args) {
   // Session, the caller is the script's owner, as in the editor - a test
   // of the guards themselves seeds a visitor instead.
   // Apps Script's V8 runtime has a console global, as Node does.
-  const context = { Session: OWNER_SESSION, console, ...seed };
+  // Queuing a row flushes, so every sandbox gets a SpreadsheetApp that can.
+  const context = { Session: OWNER_SESSION, console, SpreadsheetApp: { flush() {} }, ...seed };
   vm.createContext(context);
   for (const file of ['owner_guard.js', ...files.filter((f) => f !== 'owner_guard.js')]) {
     const source = readFileSync(join(GAS_DIR, file), 'utf8');

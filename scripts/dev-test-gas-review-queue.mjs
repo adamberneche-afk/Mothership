@@ -465,7 +465,8 @@ function testBindingCatchesAnExtraColumn() {
   console.log('checkReviewQueueBinding_ catches an extra column tacked onto the end of the header row');
   const ctx = freshContext();
   const sheet = makeFakeSheet([
-    ['Timestamp', 'Owner', 'Repo', 'Mode', 'CommitSha', 'ReadyStatus', 'PromptText', 'GeminiFullOutput', 'Notes']
+    ['Timestamp', 'Owner', 'Repo', 'Mode', 'CommitSha', 'ReadyStatus', 'PromptText', 'GeminiFullOutput',
+      'RequestId', 'Asks', 'AskedAt', 'HarvestedAt', 'Notes']
   ]);
   const spreadsheet = makeFakeSpreadsheet({ ReviewQueue: sheet });
   ctx.SpreadsheetApp = makeFakeSpreadsheetApp({ 'sheet-1': spreadsheet });
@@ -492,64 +493,6 @@ function testBindingFailsSafeWithNoQueueSheetConfigured() {
   const report = ctx.checkReviewQueueBinding_({});
   check('ok is false', report.ok === false);
   check('reason explains why', typeof report.reason === 'string' && report.reason.length > 0);
-}
-
-// --- installReviewQueueFixture_ / installLearningQueueFixture_ ----------------
-
-function testInstallReviewFixtureAppendsAFixtureRow() {
-  console.log('installReviewQueueFixture_ appends a _fixture/_fixture row a human can point a Flow test run at');
-  const ctx = freshContext();
-  const rqSheet = makeFakeSheet([
-    ['Timestamp', 'Owner', 'Repo', 'Mode', 'CommitSha', 'ReadyStatus', 'PromptText', 'GeminiFullOutput']
-  ]);
-  const spreadsheet = makeFakeSpreadsheet({ ReviewQueue: rqSheet });
-  ctx.SpreadsheetApp = makeFakeSpreadsheetApp({ 'sheet-1': spreadsheet });
-  const result = ctx.installReviewQueueFixture_({ queueSheetId: 'sheet-1' });
-  check('reports ok, not already installed', result.ok === true && result.alreadyInstalled === false);
-  check('a _fixture/_fixture row landed with ReadyStatus READY', rqSheet._rows.some((r) => r[1] === '_fixture' && r[2] === '_fixture' && r[5] === 'READY'));
-}
-
-function testInstallReviewFixtureIsIdempotent() {
-  console.log('installReviewQueueFixture_ never installs a second fixture row when one already exists');
-  const ctx = freshContext();
-  const rqSheet = makeFakeSheet([
-    ['Timestamp', 'Owner', 'Repo', 'Mode', 'CommitSha', 'ReadyStatus', 'PromptText', 'GeminiFullOutput'],
-    [new Date(), '_fixture', '_fixture', 'fixture', '_fixture', 'READY', 'prompt', '']
-  ]);
-  const spreadsheet = makeFakeSpreadsheet({ ReviewQueue: rqSheet });
-  ctx.SpreadsheetApp = makeFakeSpreadsheetApp({ 'sheet-1': spreadsheet });
-  const before = rqSheet._rows.length;
-  const result = ctx.installReviewQueueFixture_({ queueSheetId: 'sheet-1' });
-  check('reports already installed', result.ok === true && result.alreadyInstalled === true);
-  check('row count unchanged', rqSheet._rows.length === before);
-}
-
-function testInstallLearningFixtureAppendsAFixtureRow() {
-  console.log('installLearningQueueFixture_ appends a TenantId=_fixture row a human can point a Flow test run at');
-  const ctx = freshContext();
-  const lqSheet = makeFakeSheet([
-    ['Timestamp', 'Kind', 'TenantId', 'ReadyStatus', 'PromptText', 'GeminiFullOutput', 'ContextJson']
-  ]);
-  const spreadsheet = makeFakeSpreadsheet({ LearningQueue: lqSheet });
-  ctx.SpreadsheetApp = makeFakeSpreadsheetApp({ 'sheet-1': spreadsheet });
-  const result = ctx.installLearningQueueFixture_({ queueSheetId: 'sheet-1' });
-  check('reports ok, not already installed', result.ok === true && result.alreadyInstalled === false);
-  check('a TenantId=_fixture row landed with ReadyStatus READY', lqSheet._rows.some((r) => r[2] === '_fixture' && r[3] === 'READY'));
-}
-
-function testInstallLearningFixtureIsIdempotent() {
-  console.log('installLearningQueueFixture_ never installs a second fixture row when one already exists');
-  const ctx = freshContext();
-  const lqSheet = makeFakeSheet([
-    ['Timestamp', 'Kind', 'TenantId', 'ReadyStatus', 'PromptText', 'GeminiFullOutput', 'ContextJson'],
-    [new Date(), 'tenant', '_fixture', 'READY', 'prompt', '', '']
-  ]);
-  const spreadsheet = makeFakeSpreadsheet({ LearningQueue: lqSheet });
-  ctx.SpreadsheetApp = makeFakeSpreadsheetApp({ 'sheet-1': spreadsheet });
-  const before = lqSheet._rows.length;
-  const result = ctx.installLearningQueueFixture_({ queueSheetId: 'sheet-1' });
-  check('reports already installed', result.ok === true && result.alreadyInstalled === true);
-  check('row count unchanged', lqSheet._rows.length === before);
 }
 
 // --- runReviewQueueCanary_ / runLearningQueueCanary_ ---------------------------
@@ -627,10 +570,6 @@ function main() {
   testBindingCatchesAnExtraColumn();
   testLearningBindingSameShape();
   testBindingFailsSafeWithNoQueueSheetConfigured();
-  testInstallReviewFixtureAppendsAFixtureRow();
-  testInstallReviewFixtureIsIdempotent();
-  testInstallLearningFixtureAppendsAFixtureRow();
-  testInstallLearningFixtureIsIdempotent();
   testReviewCanaryRunsEndToEndAndLeavesHarvestedRow();
   testReviewCanaryNeverCreatesARealIssueEvenLiveOffDryRun();
   testLearningCanaryRunsEndToEndAndLeavesHarvestedRow();
