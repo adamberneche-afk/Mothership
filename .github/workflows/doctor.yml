@@ -29,17 +29,8 @@ jobs:
 
       - name: Run pre-flight checks against the hub and every registered spoke
         env:
-          # GLOBAL_GITHUB_TOKEN also needs read access to each spoke's
-          # Actions secrets metadata (names only, never values) to check
-          # VERCEL_URL/APPS_SCRIPT_URL is set - the same classic PAT with
-          # full repo scope already documented in README already covers this.
           GLOBAL_GITHUB_TOKEN: ${{ secrets.GLOBAL_GITHUB_TOKEN }}
-          # AI_API_KEY/AI_BASE_URL normally live only as Vercel env vars, not
-          # Actions secrets (an Actions runner can't read Vercel's env either
-          # way) - the AI_API_KEY check below reports "not configured" and
-          # is skipped gracefully unless you also mirror these two as Actions
-          # secrets on this repo, the same way GLOBAL_GITHUB_TOKEN already
-          # has to be mirrored to reach an Actions runner at all.
+          # Optional: only a hub that calls a model directly has these.
           AI_API_KEY: ${{ secrets.AI_API_KEY }}
           AI_BASE_URL: ${{ secrets.AI_BASE_URL }}
         run: node scripts/doctor.js

@@ -253,21 +253,22 @@ function runPruneLogs_(deps) {
 
 // --- Monthly learning ----------------------------------------------------
 
-// Queues the learning prompts for the active spokes. The registries are read
-// here because runRecursiveLearning_ takes an unreadable one as empty and
-// reports a quiet skip. Running it again queues every tenant again.
+// Queues the learning prompts for the active spokes. A spoke that can't be
+// read is left out of its prompt and reported as an error. Running it again
+// queues every tenant again.
 function runLearning_(deps) {
-  const { hubGithub, base64Decode, config = {}, spokesOverride, tenantsOverride } = deps;
+  const { hubGithub, base64Decode, config = {}, spokesOverride } = deps;
   const hubOwner = config.hubOwner || DEFAULT_HUB_OWNER;
   const hubRepo = config.hubRepo || DEFAULT_HUB_REPO;
   const spokes = (spokesOverride || readJsonArrayFromHub_(hubGithub, base64Decode, hubOwner, hubRepo, SPOKES_REGISTRY_PATH))
     .filter((s) => s && s.owner && s.repo && (!s.status || s.status === 'active'));
-  const tenants = tenantsOverride || readJsonArrayFromHub_(hubGithub, base64Decode, hubOwner, hubRepo, TENANTS_REGISTRY_PATH);
   if (!spokes.length) return { results: [] };
 
-  const { body } = runRecursiveLearning_({}, Object.assign({}, deps, { spokesOverride: spokes, tenantsOverride: tenants }));
+  const { body } = runRecursiveLearning_({}, Object.assign({}, deps, { spokesOverride: spokes }));
   if (body.status === 'Skipped') throw new Error(body.reason);
-  const results = body.results.map((r) => (r.status === 'Queued' ? { tenantId: r.tenantId, queued: true } : { tenantId: r.tenantId, error: r.reason }));
+  const results = body.results.map((r) => (r.status === 'Queued' ? { tenantId: r.tenantId, queued: true } : { tenantId: r.tenantId, error: r.reason }))
+    // Read for its tenant and again for the shared pool, but named once.
+    .concat(body.unread.filter((u, i, all) => all.findIndex((v) => v.owner === u.owner && v.repo === u.repo) === i));
   return { results, sharedPool: body.sharedPoolResult.status };
 }
 

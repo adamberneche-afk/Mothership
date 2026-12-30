@@ -309,6 +309,39 @@ console.log('learning: a run that queued nothing is an error, not a quiet skip')
   check('a hub with no active spokes is not an error', run(deps(makeGithub(), { learningQueueSheet: sheet, spokesOverride: [] })) === null);
 }
 
+console.log('learning: a spoke that cannot be read is left out and named, never read as empty');
+{
+  const files = { 'o/a:lessons.md': 'Lesson from a', 'o/b:lessons.md': 'Lesson from b' };
+  const run = (d) => thrownBy(() => ctx.runWeeklyJob_('learning', ctx.runLearning_, d));
+  const sheet = makeFakeSheet();
+  const error = run(deps(makeGithub({ files, failing: { 'o/b': 500 } }), { learningQueueSheet: sheet }));
+  check('the run fails and names the spoke, the file and the reason', /learning failed: o\/b: Could not read lessons\.md in o\/b: .*500/.test(error || ''));
+  check('the other spoke is still queued, without a "No lessons.md found" for this one', sheet._rows.length === 1 && /Lesson from a/.test(sheet._rows[0][4]) && !/o\/b ---|No lessons\.md found/.test(sheet._rows[0][4]));
+
+  const broken = makeFakeSheet();
+  const brokenError = run(deps(makeGithub({ files: { ...files, 'o/b:ai_decision_log.json': '{not json' } }), { learningQueueSheet: broken }));
+  check('a decision log that does not parse is the same', /o\/b.*not valid JSON/.test(brokenError || '') && broken._rows.length === 1);
+
+  const none = makeFakeSheet();
+  const noneError = run(deps(makeGithub({ files, failing: { 'o/a': 500, 'o/b': 500 } }), { learningQueueSheet: none }));
+  check('with no spoke left, nothing is queued', /t: None of its spokes could be read/.test(noneError || '') && none._rows.length === 0);
+
+  const pool = [...SPOKES, { tenantId: 't2', owner: 'o', repo: 'c', status: 'active' }].map((s) => ({ ...s, shareLearnings: true }));
+  const shared = makeFakeSheet();
+  const sharedError = run(deps(makeGithub({ files, failing: { 'o/c': 500 } }), { learningQueueSheet: shared, spokesOverride: pool }));
+  check('the shared pool is not queued once too few spokes are left', !shared._rows.some((r) => r[1] === 'shared_pool'));
+  check('a spoke read twice is named once', sharedError.split('Could not read').length === 2);
+
+  const standards = makeGithub({ files });
+  const getContent = standards.repos.getContent;
+  standards.repos.getContent = (params) => {
+    if (params.path === 'universal_lessons.md') throw Object.assign(new Error('boom'), { status: 502 });
+    return getContent(params);
+  };
+  const noStandards = makeFakeSheet();
+  check('standards that cannot be read stop the run, since a proposal replaces the whole file', /universal_lessons\.md/.test(run(deps(standards, { learningQueueSheet: noStandards })) || '') && noStandards._rows.length === 0);
+}
+
 console.log('status: each job keeps its own last run, and a good run clears the error');
 {
   const d = deps(makeGithub({ failing: { 'o/a': 500 } }));

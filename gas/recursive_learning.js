@@ -20,32 +20,44 @@ const RECENT_DECISIONS_PER_SPOKE = 10;
 // TENANTS_REGISTRY_PATH/DEFAULT_TENANT_ID all live in constants.js, shared
 // with autonomous_agent.js - see that file's comment for why.
 
-function safeGetTextContent(github, base64Decode, owner, repo, path) {
+// A file that doesn't exist (404) is null. Any other failure is an error: a
+// proposal carries the full new text of a standards file, so one written
+// from a read that failed would drop everything already in it.
+function readTextOrNull_(github, base64Decode, owner, repo, path) {
+  let data;
   try {
-    const { data } = github.repos.getContent({ owner, repo, path });
-    return base64Decode(data.content);
+    ({ data } = github.repos.getContent({ owner, repo, path }));
   } catch (e) {
-    return null;
+    if (e && e.status === 404) return null;
+    throw new Error(`Could not read ${path} in ${owner}/${repo}: ${e.message}`);
   }
-}
-
-function safeParseJsonArray(text) {
-  if (!text) return [];
-  try {
-    const parsed = JSON.parse(text);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch (e) {
-    return [];
-  }
+  return base64Decode(data.content);
 }
 
 function getDefaultBranch(github, owner, repo) {
+  return github.repos.get({ owner, repo }).data.default_branch || 'main';
+}
+
+// The sha to replace when writing a file, or undefined for a new file.
+function existingFileSha_(github, params) {
   try {
-    const { data } = github.repos.get({ owner, repo });
-    return data.default_branch || 'main';
+    return github.repos.getContent(params).data.sha;
   } catch (e) {
-    return 'main';
+    if (e && e.status === 404) return undefined;
+    throw e;
   }
+}
+
+// What one spoke adds to a learning prompt. Throws if a file can't be read.
+function gatherSpokeContext_(github, base64Decode, { owner, repo }) {
+  const lessons = readTextOrNull_(github, base64Decode, owner, repo, 'lessons.md');
+  const { entries } = readJsonArrayLog_(github, base64Decode, owner, repo, DECISION_LOG_PATH);
+  const recentDecisions = entries.slice(-RECENT_DECISIONS_PER_SPOKE);
+  const negativeFeedbackCount = recentDecisions.filter((d) => d && d.feedback && d.feedback.thumbsDown > 0).length;
+  const feedbackSummary = negativeFeedbackCount > 0
+    ? `${negativeFeedbackCount} of the last ${recentDecisions.length} decisions received negative maintainer feedback (a real thumbs-down reaction on the filed issue).`
+    : 'none of the last decisions received negative maintainer feedback.';
+  return { lessons: lessons || 'No lessons.md found.', recentDecisions, feedbackSummary };
 }
 
 // --- Multi-tenancy: same data model/resolution as gas/autonomous_agent.js
@@ -106,7 +118,9 @@ function citedEvidenceMeetsBarRL(citedLabels, labelToSpoke) {
 
 // --- Prompt building (enqueue-time context gathering) -----------------------
 // Both builders below gather each spoke's lessons, decision log and feedback,
-// and return the prompt (and, for the shared pool, the label mapping).
+// and return the prompt (and, for the shared pool, the label mapping). A
+// spoke that can't be read is left out and added to `unread`, and with too
+// few left the prompt is null.
 
 // The queue keeps a whole prompt in one Sheet cell, so it has to fit
 // MAX_PROMPT_CHARS (autonomous_agent.js). Everything but the lessons goes in
@@ -131,21 +145,17 @@ function fitLessonsIntoPrompt_(lessons, render) {
   return render(fitted);
 }
 
-function buildTenantLearningPrompt_({ tenantId, tenantSpokes, github, base64Decode, universalLessons, globalNorthStar, requestId }) {
+function buildTenantLearningPrompt_({ tenantId, tenantSpokes, github, base64Decode, universalLessons, globalNorthStar, requestId, unread }) {
   const perSpokeContext = [];
   for (const spoke of tenantSpokes) {
-    const lessons = safeGetTextContent(github, base64Decode, spoke.owner, spoke.repo, 'lessons.md');
-    const decisionLogText = safeGetTextContent(github, base64Decode, spoke.owner, spoke.repo, 'ai_decision_log.json');
-    const recentDecisions = safeParseJsonArray(decisionLogText).slice(-RECENT_DECISIONS_PER_SPOKE);
-    const negativeFeedbackCount = recentDecisions.filter((d) => d && d.feedback && d.feedback.thumbsDown > 0).length;
-    const feedbackSummary = negativeFeedbackCount > 0
-      ? `${negativeFeedbackCount} of the last ${recentDecisions.length} decisions received negative maintainer feedback (a real thumbs-down reaction on the filed issue).`
-      : 'none of the last decisions received negative maintainer feedback.';
-    perSpokeContext.push({
-      owner: spoke.owner, repo: spoke.repo,
-      lessons: lessons || 'No lessons.md found.', recentDecisions, feedbackSummary
-    });
+    const { owner, repo } = spoke;
+    try {
+      perSpokeContext.push(Object.assign({ owner, repo }, gatherSpokeContext_(github, base64Decode, spoke)));
+    } catch (e) {
+      unread.push({ owner, repo, error: e.message });
+    }
   }
+  if (!perSpokeContext.length) return null;
 
   const perSpokeSection = (lessons) => perSpokeContext.map((s, i) => `
     --- ${s.owner}/${s.repo} ---
@@ -191,7 +201,7 @@ function buildTenantLearningPrompt_({ tenantId, tenantSpokes, github, base64Deco
   return fitLessonsIntoPrompt_(perSpokeContext.map((s) => s.lessons), render);
 }
 
-function buildSharedPoolLearningPrompt_({ sharedPoolSpokes, tenants, githubFactory, base64Decode, config, universalLessons, globalNorthStar, requestId }) {
+function buildSharedPoolLearningPrompt_({ sharedPoolSpokes, tenants, githubFactory, base64Decode, config, universalLessons, globalNorthStar, requestId, unread }) {
   const labelToSpoke = {};
   const perSpokeContext = [];
   for (let i = 0; i < sharedPoolSpokes.length; i++) {
@@ -213,18 +223,15 @@ function buildSharedPoolLearningPrompt_({ sharedPoolSpokes, tenants, githubFacto
     }
     const github = githubFactory(spokeToken);
 
-    labelToSpoke[label] = { owner: spoke.owner, repo: spoke.repo, tenantId };
-
-    const lessons = safeGetTextContent(github, base64Decode, spoke.owner, spoke.repo, 'lessons.md');
-    const decisionLogText = safeGetTextContent(github, base64Decode, spoke.owner, spoke.repo, 'ai_decision_log.json');
-    const recentDecisions = safeParseJsonArray(decisionLogText).slice(-RECENT_DECISIONS_PER_SPOKE);
-    const negativeFeedbackCount = recentDecisions.filter((d) => d && d.feedback && d.feedback.thumbsDown > 0).length;
-    const feedbackSummary = negativeFeedbackCount > 0
-      ? `${negativeFeedbackCount} of the last ${recentDecisions.length} decisions received negative maintainer feedback (a real thumbs-down reaction on the filed issue).`
-      : 'none of the last decisions received negative maintainer feedback.';
-
-    perSpokeContext.push({ label, lessons: lessons || 'No lessons.md found.', recentDecisions, feedbackSummary });
+    const { owner, repo } = spoke;
+    try {
+      perSpokeContext.push(Object.assign({ label }, gatherSpokeContext_(github, base64Decode, spoke)));
+      labelToSpoke[label] = { owner, repo, tenantId };
+    } catch (e) {
+      unread.push({ owner, repo, error: e.message });
+    }
   }
+  if (!poolCouldSatisfyEvidenceBarRL(Object.values(labelToSpoke))) return { prompt: null, labelToSpoke };
 
   const perSpokeSection = (lessons) => perSpokeContext.map((s, i) => `
     --- ${s.label} ---
@@ -316,8 +323,8 @@ function finalizeTenantLearning_({ tenantId, rawContent, requestId = '' }, { git
   const HUB_REPO = hubRepo || config.hubRepo || DEFAULT_HUB_REPO;
   const dryRun = dryRunOverride !== undefined ? dryRunOverride : config.dryRunMode !== 'false';
 
-  const spokes = spokesOverride || safeParseJsonArray(safeGetTextContent(hubGithub, base64Decode, HUB_OWNER, HUB_REPO, SPOKES_REGISTRY_PATH));
-  const tenants = tenantsOverride || safeParseJsonArray(safeGetTextContent(hubGithub, base64Decode, HUB_OWNER, HUB_REPO, TENANTS_REGISTRY_PATH));
+  const spokes = spokesOverride || readJsonArrayFromHub_(hubGithub, base64Decode, HUB_OWNER, HUB_REPO, SPOKES_REGISTRY_PATH);
+  const tenants = tenantsOverride || readJsonArrayFromHub_(hubGithub, base64Decode, HUB_OWNER, HUB_REPO, TENANTS_REGISTRY_PATH);
   const tenantSpokes = groupSpokesByTenantRL(spokes)[tenantId] || [];
   const tenant = findTenantRL(tenantId, tenants);
 
@@ -351,13 +358,7 @@ function finalizeTenantLearning_({ tenantId, rawContent, requestId = '' }, { git
   }
 
   for (const file of filesToUpdate) {
-    let existingSha;
-    try {
-      const { data } = hubGithub.repos.getContent({ owner: HUB_OWNER, repo: HUB_REPO, path: file.path, ref: branchName });
-      existingSha = data.sha;
-    } catch (e) {
-      existingSha = undefined;
-    }
+    const existingSha = existingFileSha_(hubGithub, { owner: HUB_OWNER, repo: HUB_REPO, path: file.path, ref: branchName });
     const params = {
       owner: HUB_OWNER, repo: HUB_REPO, path: file.path, branch: branchName,
       message: `docs: recursive-learning proposal for ${file.path} (tenant ${tenantId})`,
@@ -415,13 +416,7 @@ function finalizeSharedPoolLearning_({ rawContent, labelToSpoke, requestId = '' 
   }
 
   for (const file of filesToUpdate) {
-    let existingSha;
-    try {
-      const { data } = hubGithub.repos.getContent({ owner: HUB_OWNER, repo: HUB_REPO, path: file.path, ref: branchName });
-      existingSha = data.sha;
-    } catch (e) {
-      existingSha = undefined;
-    }
+    const existingSha = existingFileSha_(hubGithub, { owner: HUB_OWNER, repo: HUB_REPO, path: file.path, ref: branchName });
     const params = {
       owner: HUB_OWNER, repo: HUB_REPO, path: file.path, branch: branchName,
       message: `docs: recursive-learning proposal for ${file.path} (shared cross-organization pool)`,
@@ -481,17 +476,17 @@ function runRecursiveLearning_(reqBody, {
     ? dryRunOverride
     : config.dryRunMode !== 'false';
 
-  const spokes = spokesOverride || safeParseJsonArray(safeGetTextContent(hubGithub, base64Decode, HUB_OWNER, HUB_REPO, SPOKES_REGISTRY_PATH));
+  const spokes = spokesOverride || readJsonArrayFromHub_(hubGithub, base64Decode, HUB_OWNER, HUB_REPO, SPOKES_REGISTRY_PATH);
 
   if (spokes.length === 0) {
     return { httpStatus: 200, body: { status: 'Skipped', reason: 'No spokes registered in spokes.json', dryRun } };
   }
 
-  const tenants = tenantsOverride || safeParseJsonArray(safeGetTextContent(hubGithub, base64Decode, HUB_OWNER, HUB_REPO, TENANTS_REGISTRY_PATH));
+  const tenants = tenantsOverride || readJsonArrayFromHub_(hubGithub, base64Decode, HUB_OWNER, HUB_REPO, TENANTS_REGISTRY_PATH);
   const byTenant = groupSpokesByTenantRL(spokes);
 
-  const universalLessons = safeGetTextContent(hubGithub, base64Decode, HUB_OWNER, HUB_REPO, 'universal_lessons.md') || '';
-  const globalNorthStar = safeGetTextContent(hubGithub, base64Decode, HUB_OWNER, HUB_REPO, 'north_star_framework.md') || '';
+  const universalLessons = readTextOrNull_(hubGithub, base64Decode, HUB_OWNER, HUB_REPO, 'universal_lessons.md') || '';
+  const globalNorthStar = readTextOrNull_(hubGithub, base64Decode, HUB_OWNER, HUB_REPO, 'north_star_framework.md') || '';
 
   // No direct AI call here (see review_queue.js's header comment for why).
   // Build each prompt exactly as before, then queue it for a human-built
@@ -511,6 +506,7 @@ function runRecursiveLearning_(reqBody, {
   // buildTenantLearningPrompt_'s own prompt text on why the prompt itself
   // also says this explicitly.
   const results = [];
+  const unread = [];
   for (const tenantId in byTenant) {
     if (!Object.prototype.hasOwnProperty.call(byTenant, tenantId)) continue;
     const tenantSpokes = byTenant[tenantId];
@@ -534,7 +530,11 @@ function runRecursiveLearning_(reqBody, {
     const github = githubFactory(spokeToken);
 
     const requestId = newRequestId_('learn');
-    const promptText = buildTenantLearningPrompt_({ tenantId, tenantSpokes, github, base64Decode, universalLessons, globalNorthStar, requestId });
+    const promptText = buildTenantLearningPrompt_({ tenantId, tenantSpokes, github, base64Decode, universalLessons, globalNorthStar, requestId, unread });
+    if (!promptText) {
+      results.push({ tenantId, status: 'Skipped', reason: 'None of its spokes could be read', dryRun });
+      continue;
+    }
     enqueueLearningRow_(sheet, { kind: 'tenant', tenantId, promptText, requestId });
     results.push({ tenantId, status: 'Queued', reason: 'Queued for native Workspace inference; harvestLearningResults_() opens the proposal PR once a Flow has answered', dryRun });
   }
@@ -556,11 +556,11 @@ function runRecursiveLearning_(reqBody, {
   } else {
     const requestId = newRequestId_('learn');
     const { prompt: sharedPromptText, labelToSpoke } = buildSharedPoolLearningPrompt_({
-      sharedPoolSpokes, tenants, githubFactory, base64Decode, config, universalLessons, globalNorthStar, requestId
+      sharedPoolSpokes, tenants, githubFactory, base64Decode, config, universalLessons, globalNorthStar, requestId, unread
     });
-    enqueueLearningRow_(sheet, { kind: 'shared_pool', tenantId: 'shared_pool', promptText: sharedPromptText, contextJson: JSON.stringify(labelToSpoke), requestId });
-    sharedPoolResult = { pool: 'shared', status: 'Queued', reason: 'Queued for native Workspace inference; harvestLearningResults_() opens the proposal PR once a Flow has answered', dryRun };
+    if (sharedPromptText) enqueueLearningRow_(sheet, { kind: 'shared_pool', tenantId: 'shared_pool', promptText: sharedPromptText, contextJson: JSON.stringify(labelToSpoke), requestId });
+    sharedPoolResult = !sharedPromptText ? { pool: 'shared', status: 'Skipped', reason: 'Too few of the opted-in spokes could be used to meet the cross-organization evidence bar', dryRun } : { pool: 'shared', status: 'Queued', reason: 'Queued for native Workspace inference; harvestLearningResults_() opens the proposal PR once a Flow has answered', dryRun };
   }
 
-  return { httpStatus: 200, body: { status: 'Completed', dryRun, tenantCount: results.length, results, sharedPoolResult } };
+  return { httpStatus: 200, body: { status: 'Completed', dryRun, tenantCount: results.length, results, sharedPoolResult, unread } };
 }

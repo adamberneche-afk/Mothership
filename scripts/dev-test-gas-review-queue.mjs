@@ -196,6 +196,26 @@ function testHarvestReviewMarksThrownErrorsDistinctly() {
   check('row marked ERROR_HARVEST_FAILED', rqSheet._rows[1][5] === 'ERROR_HARVEST_FAILED');
 }
 
+function testHarvestLearningFailsTheRunWhenAProposalCannotBeFinished() {
+  console.log('harvestLearningResults_ fails the run when it cannot finish an answer: nobody would see a lost monthly one');
+  const ctx = freshContext();
+  const sheet = makeFakeSheet([
+    ['Timestamp', 'Kind', 'TenantId', 'ReadyStatus', 'PromptText', 'GeminiFullOutput', 'ContextJson'],
+    [new Date(), 'tenant', 'default', 'EVALUATED', 'prompt', JSON.stringify({ has_proposal: true, reasoning: 'r', universal_lessons_patch: 'x', north_star_patch: '' }), '']
+  ]);
+  ctx.SpreadsheetApp = makeFakeSpreadsheetApp({ 'sheet-1': makeFakeSpreadsheet({ LearningQueue: sheet }) });
+  const down = () => { throw Object.assign(new Error('GitHub is down'), { status: 503 }); };
+  const hubGithub = { repos: { get: down, getContent: down } };
+  const harvest = (extra) => {
+    try { ctx.harvestLearningResults_({ ...BASE_DEPS, hubGithub, config: { queueSheetId: 'sheet-1', dryRunMode: 'false' }, ...extra }); } catch (e) { return e.message; }
+    return null;
+  };
+  check('an unreadable registry is named', /could not finish row 2: Could not read spokes\.json.*GitHub is down/.test(harvest() || ''));
+  check('row marked ERROR_HARVEST_FAILED', sheet._rows[1][3] === 'ERROR_HARVEST_FAILED');
+  sheet._rows[1][3] = 'EVALUATED';
+  check('an unreadable default branch is an error, not a guess of main', /could not finish row 2: GitHub is down/.test(harvest({ spokesOverride: [], tenantsOverride: [] }) || ''));
+}
+
 const RQ_HEAD = ['Timestamp', 'Owner', 'Repo', 'Mode', 'CommitSha', 'ReadyStatus', 'PromptText', 'GeminiFullOutput'];
 const minsAgo = (n) => new Date(Date.now() - n * 60000);
 
@@ -554,6 +574,7 @@ function main() {
   testHarvestReviewMarksEmptyOutputAsError();
   testHarvestReviewCallsFinalizeAndMarksHarvested();
   testHarvestReviewMarksThrownErrorsDistinctly();
+  testHarvestLearningFailsTheRunWhenAProposalCannotBeFinished();
   testAnUnusableAnswerIsAskedForAgain();
   testAFlowThatCopiesOneAnswerToEveryRow();
   testLivenessDistinguishesNeverAnsweredFromSlowFromAnswered();
