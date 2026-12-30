@@ -17,11 +17,11 @@
 //      errors (e.g. a bare secrets.X inside an if:) a generic YAML parser
 //      would miss, and is the same tool KOS's own gas-lint.yml already
 //      uses for this exact purpose.
-//   2. For every workflow file with an `on.schedule` trigger, the most
-//      recent scheduled run's conclusion via the Actions API — flagged
-//      only if that run's conclusion isn't 'success', never based on how
-//      long ago it ran (a monthly workflow isn't "overdue" a week after
-//      running).
+//   2. For every workflow file with an `on.schedule` trigger, its most
+//      recent scheduled run via the Actions API — flagged if that run's
+//      conclusion isn't 'success', or if it is older than the workflow's
+//      own schedule allows. A job that stops running leaves its last green
+//      run in place forever, so the conclusion alone can't show it.
 //
 // Usage: node scripts/watchdog.js
 
@@ -49,6 +49,56 @@ export function listWorkflowFiles(dir = WORKFLOWS_DIR) {
 export function hasScheduleTrigger(fileContent) {
   return /^\s*schedule:\s*$/m.test(fileContent);
 }
+
+// The numbers one cron field allows ('1-5', '*/2', '1,15'), or null for '*'.
+function cronFieldValues(field, max, names) {
+  if (field === '*') return null;
+  const number = (v) => (/^\d+$/.test(v) ? Number(v) : names.indexOf(v.toLowerCase()));
+  const values = new Set();
+  for (const part of field.split(',')) {
+    const [range, step = '1'] = part.split('/');
+    const [from, to = part.includes('/') ? String(max) : from] = range === '*' ? ['0', String(max)] : range.split('-');
+    if (!(number(from) >= 0) || !(number(to) >= 0) || !(Number(step) > 0)) throw new Error(`unreadable cron field '${field}'`);
+    for (let v = number(from); v <= number(to); v += Number(step)) values.add(v);
+  }
+  return values;
+}
+
+const MONTHS = ['', 'jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+// The longest a workflow's own schedule goes between two runs, in whole
+// days (1 for anything that runs daily or more often). Counted by walking
+// four years of dates, so lists, ranges and short months need no rules.
+export function longestScheduleGapDays(fileContent) {
+  const crons = [...fileContent.matchAll(/^\s*-\s*cron:\s*(['"]?)([^'"#\n]+)\1/gm)].map((m) => m[2].trim().split(/\s+/));
+  if (!crons.length || crons.some((c) => c.length !== 5)) throw new Error('could not read its cron schedule');
+  const schedules = crons.map(([, , day, month, weekday]) => ({
+    days: cronFieldValues(day, 31, []),
+    months: cronFieldValues(month, 12, MONTHS),
+    weekdays: cronFieldValues(weekday, 7, WEEKDAYS)
+  }));
+  const runsOn = (date) => schedules.some(({ days, months, weekdays }) => {
+    if (months && !months.has(date.getUTCMonth() + 1)) return false;
+    const onDay = days && days.has(date.getUTCDate());
+    const onWeekday = weekdays && (weekdays.has(date.getUTCDay()) || (date.getUTCDay() === 0 && weekdays.has(7)));
+    // Cron runs on either when both are given.
+    return days && weekdays ? onDay || onWeekday : days ? onDay : weekdays ? onWeekday : true;
+  });
+  let longest = 0;
+  let last = null;
+  for (let n = 0; n <= 4 * 366; n++) {
+    if (!runsOn(new Date(Date.UTC(2024, 0, 1) + n * DAY_MS))) continue;
+    if (last !== null) longest = Math.max(longest, n - last);
+    last = n;
+  }
+  if (!longest) throw new Error('its cron schedule never comes round');
+  return longest;
+}
+
+// GitHub starts scheduled runs late: up to 20 hours for this repo's own.
+const LATE_START_DAYS = 2;
 
 // Runs actionlint against every workflow file in one pass. Returns a map
 // of filename -> array of finding strings (empty array = clean). actionlint
@@ -88,7 +138,7 @@ export function runActionlint(dir = WORKFLOWS_DIR, { actionlintBin = 'actionlint
   }
 }
 
-export async function checkScheduledWorkflowRuns(octokit, owner, repo, { dir = WORKFLOWS_DIR } = {}) {
+export async function checkScheduledWorkflowRuns(octokit, owner, repo, { dir = WORKFLOWS_DIR, now = new Date() } = {}) {
   const findings = [];
   for (const f of listWorkflowFiles(dir)) {
     const content = readFileSync(join(dir, f), 'utf8');
@@ -102,9 +152,16 @@ export async function checkScheduledWorkflowRuns(octokit, owner, repo, { dir = W
         findings.push({ file: f, issue: 'has a schedule trigger but has never had a scheduled run recorded' });
       } else if (run.conclusion && run.conclusion !== 'success') {
         findings.push({ file: f, issue: `last scheduled run concluded '${run.conclusion}' (${run.html_url})` });
+      } else {
+        const gapDays = longestScheduleGapDays(content);
+        const ageDays = (now - new Date(run.created_at)) / DAY_MS;
+        // Written so that a missing or unreadable date is a finding too.
+        if (!(ageDays <= gapDays + LATE_START_DAYS)) {
+          findings.push({ file: f, issue: `has stopped running: its last scheduled run was on ${String(run.created_at).slice(0, 10)}, and it should run at least every ${gapDays} day(s) (${run.html_url})` });
+        }
       }
     } catch (e) {
-      findings.push({ file: f, issue: `could not check run history: ${e.message}` });
+      findings.push({ file: f, issue: `could not check its scheduled runs: ${e.message}` });
     }
   }
   return findings;
@@ -128,7 +185,7 @@ export function buildWatchdogReport({ yamlFindings, runFindings, checkedAt }) {
 
   lines.push('## Scheduled-run status');
   if (runFindings.length === 0) {
-    lines.push("✅ Every scheduled workflow's most recent run concluded successfully.");
+    lines.push("✅ Every scheduled workflow has run on time, and its most recent run concluded successfully.");
   } else {
     for (const f of runFindings) lines.push(`- ❌ **${f.file}** — ${f.issue}`);
   }

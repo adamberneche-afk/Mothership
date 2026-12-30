@@ -9,6 +9,7 @@
 import {
   listWorkflowFiles,
   hasScheduleTrigger,
+  longestScheduleGapDays,
   runActionlint,
   checkScheduledWorkflowRuns,
   buildWatchdogReport,
@@ -84,6 +85,8 @@ function makeFakeOctokitForIssues({ existingIssue = null } = {}) {
   };
 }
 
+const NOW = new Date('2026-12-29T15:00:00Z');
+const scheduledFor = (...crons) => `on:\n  schedule:\n${crons.map((c) => `    - cron: '${c}'\n`).join('')}`;
 const SIMPLE_WORKFLOW = 'name: Simple\non:\n  push:\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps: []\n';
 const SCHEDULED_WORKFLOW = "name: Scheduled\non:\n  schedule:\n    - cron: '0 6 * * 1'\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps: []\n";
 
@@ -154,8 +157,8 @@ function testRunActionlintSurfacesASpawnFailureInsteadOfReportingClean() {
 async function testChecksOnlyScheduledWorkflowsNotEveryFile() {
   console.log('checkScheduledWorkflowRuns only queries workflows that actually declare a schedule trigger');
   const dir = makeWorkflowsDir({ 'push-only.yml': SIMPLE_WORKFLOW, 'scheduled.yml': SCHEDULED_WORKFLOW });
-  const octokit = makeFakeOctokitForRuns({ 'scheduled.yml': [{ conclusion: 'success', html_url: 'https://x/1' }] });
-  const findings = await checkScheduledWorkflowRuns(octokit, 'o', 'r', { dir });
+  const octokit = makeFakeOctokitForRuns({ 'scheduled.yml': [{ conclusion: 'success', html_url: 'https://x/1', created_at: '2026-12-28T10:00:00Z' }] });
+  const findings = await checkScheduledWorkflowRuns(octokit, 'o', 'r', { dir, now: NOW });
   check('only the scheduled workflow was queried', octokit.calls.length === 1 && octokit.calls[0].workflow_id === 'scheduled.yml');
   check('a successful last run produces no finding', findings.length === 0);
   rmSync(dir, { recursive: true, force: true });
@@ -165,7 +168,7 @@ async function testFlagsAFailedLastScheduledRun() {
   console.log('checkScheduledWorkflowRuns flags a scheduled workflow whose last run concluded failure');
   const dir = makeWorkflowsDir({ 'scheduled.yml': SCHEDULED_WORKFLOW });
   const octokit = makeFakeOctokitForRuns({ 'scheduled.yml': [{ conclusion: 'failure', html_url: 'https://x/2' }] });
-  const findings = await checkScheduledWorkflowRuns(octokit, 'o', 'r', { dir });
+  const findings = await checkScheduledWorkflowRuns(octokit, 'o', 'r', { dir, now: NOW });
   check('exactly one finding', findings.length === 1);
   check('finding names the file and the real run URL', findings[0].file === 'scheduled.yml' && findings[0].issue.includes('https://x/2'));
 }
@@ -174,19 +177,40 @@ async function testFlagsAScheduledWorkflowWithNoRunHistoryAtAll() {
   console.log('checkScheduledWorkflowRuns flags a schedule trigger with zero recorded runs, rather than treating "no data" as success');
   const dir = makeWorkflowsDir({ 'scheduled.yml': SCHEDULED_WORKFLOW });
   const octokit = makeFakeOctokitForRuns({ 'scheduled.yml': [] });
-  const findings = await checkScheduledWorkflowRuns(octokit, 'o', 'r', { dir });
+  const findings = await checkScheduledWorkflowRuns(octokit, 'o', 'r', { dir, now: NOW });
   check('flags the missing run history', findings.length === 1 && findings[0].issue.includes('never had a scheduled run'));
   rmSync(dir, { recursive: true, force: true });
 }
 
-async function testDoesNotFlagAMonthlyWorkflowJustForBeingOld() {
-  console.log("checkScheduledWorkflowRuns judges only the most recent run's conclusion, never how long ago it ran");
-  const dir = makeWorkflowsDir({ 'monthly.yml': SCHEDULED_WORKFLOW });
-  // A real success from a month ago should never be treated as "overdue."
-  const octokit = makeFakeOctokitForRuns({ 'monthly.yml': [{ conclusion: 'success', html_url: 'https://x/3' }] });
-  const findings = await checkScheduledWorkflowRuns(octokit, 'o', 'r', { dir });
-  check('no finding for an old-but-successful run', findings.length === 0);
-  rmSync(dir, { recursive: true, force: true });
+function testScheduleGapIsReadFromTheCronLine() {
+  console.log("longestScheduleGapDays reads the longest wait a workflow's own schedule allows");
+  const cases = [
+    [['*/10 * * * *'], 1], [['0 6 * * *'], 1], [['0 7 * * 2'], 7], [['0 7 * * TUE'], 7], [['0 7 * * 7'], 7],
+    [['0 7 * * 1-5'], 3], [['0 7 * * 1,4'], 4], [['0 4 1 * *'], 31], [['0 4 1,15 * *'], 17], [['0 4 1 */3 *'], 92],
+    [['0 4 1 JAN *'], 366], [['0 4 1 * 1'], 7], [['0 7 * * 1', '0 7 * * 4'], 4]
+  ];
+  for (const [crons, days] of cases) check(`${crons.join(' and ')} is ${days}`, longestScheduleGapDays(scheduledFor(...crons)) === days);
+  check('an unquoted line with a comment', longestScheduleGapDays('on:\n  schedule:\n    - cron: 0 7 * * 2  # Weekly\n') === 7);
+}
+
+async function testFlagsAScheduledWorkflowThatStoppedRunning() {
+  console.log('checkScheduledWorkflowRuns flags a green last run that is older than its own schedule allows, and nothing earlier');
+  const issueFor = async (workflow, createdAt) => {
+    const dir = makeWorkflowsDir({ 'w.yml': workflow });
+    const octokit = makeFakeOctokitForRuns({ 'w.yml': [{ conclusion: 'success', html_url: 'https://x/3', created_at: createdAt }] });
+    const findings = await checkScheduledWorkflowRuns(octokit, 'o', 'r', { dir, now: NOW });
+    rmSync(dir, { recursive: true, force: true });
+    return findings.length ? findings[0].issue : null;
+  };
+  const weekly = scheduledFor('0 7 * * 2');
+  const monthly = scheduledFor('0 4 1 * *');
+  check('a weekly run 8 days old is only late', await issueFor(weekly, '2026-12-21T15:00:00Z') === null);
+  const stopped = await issueFor(weekly, '2026-12-15T07:00:00Z');
+  check('a weekly run 14 days old has stopped, with the date and the link', /stopped running.*2026-12-15.*every 7 day.*https:\/\/x\/3/.test(stopped));
+  check('a monthly run 28 days old is fine', await issueFor(monthly, '2026-12-01T04:00:00Z') === null);
+  check('a monthly run 58 days old has stopped', /stopped running/.test(await issueFor(monthly, '2026-11-01T04:00:00Z')));
+  check('a run with no date is flagged, not passed', /stopped running/.test(await issueFor(weekly, undefined)));
+  check('a schedule it cannot read is flagged, not passed', /could not check its scheduled runs.*cron/.test(await issueFor('on:\n  schedule:\n    - cron: \'soon\'\n', '2026-12-29T07:00:00Z')));
 }
 
 // --- buildWatchdogReport -----------------------------------------------------
@@ -195,7 +219,7 @@ function testReportShowsAllCleanWhenNothingFailed() {
   console.log('buildWatchdogReport reports both sections clean when there is nothing to flag');
   const body = buildWatchdogReport({ yamlFindings: { 'a.yml': [] }, runFindings: [], checkedAt: '2026-01-01T00:00:00.000Z' });
   check('yaml section says clean', body.includes('Every `.github/workflows/*.yml` file is valid'));
-  check('run section says clean', body.includes("Every scheduled workflow's most recent run concluded successfully"));
+  check('run section says clean', body.includes("Every scheduled workflow has run on time"));
 }
 
 function testReportListsBothKindsOfFindingWhenPresent() {
@@ -251,7 +275,8 @@ async function main() {
   await testChecksOnlyScheduledWorkflowsNotEveryFile();
   await testFlagsAFailedLastScheduledRun();
   await testFlagsAScheduledWorkflowWithNoRunHistoryAtAll();
-  await testDoesNotFlagAMonthlyWorkflowJustForBeingOld();
+  testScheduleGapIsReadFromTheCronLine();
+  await testFlagsAScheduledWorkflowThatStoppedRunning();
   testReportShowsAllCleanWhenNothingFailed();
   testReportListsBothKindsOfFindingWhenPresent();
   await testCreatesTheIssueWhenNoneExistsYet();

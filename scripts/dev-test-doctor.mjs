@@ -22,12 +22,12 @@ function check(name, condition) {
 
 // `rateLimitStatus`: 200 (valid token) or 401 (invalid/expired) - the exact
 // class of failure this session's own GLOBAL_GITHUB_TOKEN incident was.
-// `repos`: { "owner/repo": { reachable, hasCallHubWorkflow, secretNames } } -
+// `repos`: { "owner/repo": { reachable } } -
 // per-spoke fixtures; a repo not listed defaults to fully healthy.
 function makeFakeOctokit({ rateLimitStatus = 200, repos = {} } = {}) {
-  const calls = { request: [], reposGet: [], getContent: [] };
+  const calls = { request: [], reposGet: [] };
   function repoFixture(owner, repo) {
-    return repos[`${owner}/${repo}`] || { reachable: true, hasCallHubWorkflow: true, secretNames: ['VERCEL_URL'] };
+    return repos[`${owner}/${repo}`] || { reachable: true };
   }
   return {
     calls,
@@ -39,10 +39,6 @@ function makeFakeOctokit({ rateLimitStatus = 200, repos = {} } = {}) {
         err.status = rateLimitStatus;
         throw err;
       }
-      if (route === 'GET /repos/{owner}/{repo}/actions/secrets') {
-        const fixture = repoFixture(params.owner, params.repo);
-        return { data: { secrets: fixture.secretNames.map((name) => ({ name })) } };
-      }
       throw new Error(`unexpected route in fake: ${route}`);
     },
     repos: {
@@ -50,16 +46,6 @@ function makeFakeOctokit({ rateLimitStatus = 200, repos = {} } = {}) {
         calls.reposGet.push({ owner, repo });
         const fixture = repoFixture(owner, repo);
         if (!fixture.reachable) throw new Error('404 not found');
-        return { data: {} };
-      },
-      getContent: async ({ owner, repo, path }) => {
-        calls.getContent.push({ owner, repo, path });
-        const fixture = repoFixture(owner, repo);
-        if (!fixture.hasCallHubWorkflow) {
-          const err = new Error('404 not found');
-          err.status = 404;
-          throw err;
-        }
         return { data: {} };
       }
     }
@@ -109,13 +95,22 @@ async function testInvalidAiKeyFails() {
 }
 
 async function testUnsetAiKeyReportsNotConfigured() {
-  console.log('an unset AI_API_KEY reports "not configured" without any fetch call');
+  console.log('an unset AI_API_KEY is not a failure: a hub answered by a Flow has none');
   const octokit = makeFakeOctokit({ rateLimitStatus: 200 });
   const fetchImpl = makeFakeFetch(200);
   const result = await runDoctor(octokit, { fetchImpl, env: {}, tenantsOverride: [] });
   const aiCheck = result.checks.find((c) => c.label === 'AI_API_KEY');
-  check('reports not configured', aiCheck.ok === false && aiCheck.detail === 'not configured');
+  check('reports not configured', aiCheck.ok === true && aiCheck.detail.startsWith('not configured'));
   check('no fetch call was made', fetchImpl.calls.length === 0);
+}
+
+async function testAnUnreachableSpokeIsFlaggedAndASpokeNeedsNoWorkflow() {
+  console.log('a spoke that cannot be read is flagged, and the repo itself is all that is asked for');
+  const octokit = makeFakeOctokit({ repos: { 'adamberneche-afk/tso': { reachable: false } } });
+  const result = await runDoctor(octokit, { fetchImpl: makeFakeFetch(200), env: { GLOBAL_GITHUB_TOKEN: 'ghp_good' }, tenantsOverride: [] });
+  const failed = result.checks.filter((c) => !c.ok);
+  check('only the unreadable spoke fails', failed.length === 1 && /tso: repo reachable/.test(failed[0].label));
+  check('no spoke is asked for its secrets', octokit.calls.request.every((c) => c.route === 'GET /rate_limit'));
 }
 
 async function testUnsetGithubTokenReportsNotConfiguredWithoutAnyRequestCall() {
@@ -128,65 +123,10 @@ async function testUnsetGithubTokenReportsNotConfiguredWithoutAnyRequestCall() {
   check('no GET /rate_limit request was made', !octokit.calls.request.some((c) => c.route === 'GET /rate_limit'));
 }
 
-async function testSpokeMissingCallHubWorkflowIsFlagged() {
-  console.log('a spoke missing call-hub.yml is flagged');
-  const octokit = makeFakeOctokit({
-    repos: { 'adamberneche-afk/tso': { reachable: true, hasCallHubWorkflow: false, secretNames: ['VERCEL_URL'] } }
-  });
-  const fetchImpl = makeFakeFetch(200);
-  const result = await runDoctor(octokit, { fetchImpl, env: { GLOBAL_GITHUB_TOKEN: 'ghp_good', AI_API_KEY: 'sk-good', AI_BASE_URL: 'https://ai.example.com' }, tenantsOverride: [] });
-  const workflowCheck = result.checks.find((c) => c.label.includes('tso') && c.label.includes('call-hub.yml'));
-  check('a call-hub.yml check exists for tso and fails', !!workflowCheck && workflowCheck.ok === false);
-  check('overall allOk is false', result.allOk === false);
-}
-
-async function testCallHubWorkflowCheckDistinguishesNotFoundFromOtherErrors() {
-  console.log('a non-404 error checking call-hub.yml (e.g. rate-limited) is reported distinctly, not misreported as "not wired up"');
-  const octokit = makeFakeOctokit({
-    repos: { 'adamberneche-afk/tso': { reachable: true, hasCallHubWorkflow: true, secretNames: ['VERCEL_URL'] } }
-  });
-  const originalGetContent = octokit.repos.getContent;
-  octokit.repos.getContent = async (params) => {
-    if (params.owner === 'adamberneche-afk' && params.repo === 'tso') {
-      const err = new Error('API rate limit exceeded');
-      err.status = 403;
-      throw err;
-    }
-    return originalGetContent(params);
-  };
-  const fetchImpl = makeFakeFetch(200);
-  const result = await runDoctor(octokit, { fetchImpl, env: { GLOBAL_GITHUB_TOKEN: 'ghp_good', AI_API_KEY: 'sk-good', AI_BASE_URL: 'https://ai.example.com' }, tenantsOverride: [] });
-  const workflowCheck = result.checks.find((c) => c.label.includes('tso') && c.label.includes('call-hub.yml'));
-  check('reports the real error, not "not wired up"', workflowCheck.ok === false && /couldn't check/.test(workflowCheck.detail) && !/not wired up/.test(workflowCheck.detail));
-}
-
-async function testSpokeMissingHubUrlSecretIsFlagged() {
-  console.log('a spoke with neither VERCEL_URL nor APPS_SCRIPT_URL in its secrets is flagged');
-  const octokit = makeFakeOctokit({
-    repos: { 'adamberneche-afk/tso': { reachable: true, hasCallHubWorkflow: true, secretNames: [] } }
-  });
-  const fetchImpl = makeFakeFetch(200);
-  const result = await runDoctor(octokit, { fetchImpl, env: { GLOBAL_GITHUB_TOKEN: 'ghp_good', AI_API_KEY: 'sk-good', AI_BASE_URL: 'https://ai.example.com' }, tenantsOverride: [] });
-  const secretCheck = result.checks.find((c) => c.label.includes('tso') && c.label.includes('secret'));
-  check('a secret-presence check exists for tso and fails', !!secretCheck && secretCheck.ok === false);
-  check('overall allOk is false', result.allOk === false);
-}
-
-async function testSpokeWithApsScriptUrlInsteadOfVercelUrlPasses() {
-  console.log('a spoke with APPS_SCRIPT_URL (instead of VERCEL_URL) still passes the secret-presence check');
-  const octokit = makeFakeOctokit({
-    repos: { 'adamberneche-afk/tso': { reachable: true, hasCallHubWorkflow: true, secretNames: ['APPS_SCRIPT_URL'] } }
-  });
-  const fetchImpl = makeFakeFetch(200);
-  const result = await runDoctor(octokit, { fetchImpl, env: { GLOBAL_GITHUB_TOKEN: 'ghp_good', AI_API_KEY: 'sk-good', AI_BASE_URL: 'https://ai.example.com' }, tenantsOverride: [] });
-  const secretCheck = result.checks.find((c) => c.label.includes('tso') && c.label.includes('secret'));
-  check('the secret-presence check passes', !!secretCheck && secretCheck.ok === true);
-}
-
 async function testEachSpokeIsCheckedWithItsOwnTenantCredentialNotTheHubToken() {
   console.log("Multi-tenancy: with octokitFactory supplied, each spoke's checks use ITS tenant's own resolved credential, not the hub token");
   process.env.ACME_TEST_TOKEN = 'acme-secret-token';
-  const acmeOctokit = makeFakeOctokit({ repos: { 'acme-org/acme-repo': { reachable: true, hasCallHubWorkflow: true, secretNames: ['VERCEL_URL'] } } });
+  const acmeOctokit = makeFakeOctokit({ repos: { 'acme-org/acme-repo': { reachable: true } } });
   const hubOctokit = makeFakeOctokit({ rateLimitStatus: 200 });
   const tokensRequested = [];
   const octokitFactory = (token) => { tokensRequested.push(token); return token === 'acme-secret-token' ? acmeOctokit : hubOctokit; };
@@ -203,7 +143,7 @@ async function testEachSpokeIsCheckedWithItsOwnTenantCredentialNotTheHubToken() 
 
 async function testNoOctokitFactoryFallsBackToTheSingleOctokitUnchanged() {
   console.log('Multi-tenancy: omitting octokitFactory entirely (no tenant awareness needed) behaves exactly like before - single octokit for everything');
-  const octokit = makeFakeOctokit({ repos: { 'adamberneche-afk/tso': { reachable: true, hasCallHubWorkflow: true, secretNames: ['VERCEL_URL'] } } });
+  const octokit = makeFakeOctokit({ repos: { 'adamberneche-afk/tso': { reachable: true } } });
   const fetchImpl = makeFakeFetch(200);
   const result = await runDoctor(octokit, { fetchImpl, env: { GLOBAL_GITHUB_TOKEN: 'ghp_good', AI_API_KEY: 'sk-good', AI_BASE_URL: 'https://ai.example.com' }, tenantsOverride: [] });
   check('still runs and passes using the one octokit for every spoke', result.allOk === true);
@@ -249,11 +189,8 @@ async function main() {
   await testInvalidGithubTokenFailsButOtherChecksStillRun();
   await testInvalidAiKeyFails();
   await testUnsetAiKeyReportsNotConfigured();
+  await testAnUnreachableSpokeIsFlaggedAndASpokeNeedsNoWorkflow();
   await testUnsetGithubTokenReportsNotConfiguredWithoutAnyRequestCall();
-  await testSpokeMissingCallHubWorkflowIsFlagged();
-  await testCallHubWorkflowCheckDistinguishesNotFoundFromOtherErrors();
-  await testSpokeMissingHubUrlSecretIsFlagged();
-  await testSpokeWithApsScriptUrlInsteadOfVercelUrlPasses();
   await testEachSpokeIsCheckedWithItsOwnTenantCredentialNotTheHubToken();
   await testNoOctokitFactoryFallsBackToTheSingleOctokitUnchanged();
   await testTenantCredentialLivenessCheckPassesForAResolvableCredential();

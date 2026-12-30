@@ -423,6 +423,7 @@ function harvestLearningResults_(deps) {
   let harvested = 0;
   let retried = 0;
   const unusable = [];
+  const failed = [];
 
   for (let i = 1; i < data.length; i++) {
     if (String(data[i][LQ.READY_STATUS]).trim() !== 'EVALUATED') continue;
@@ -463,15 +464,17 @@ function harvestLearningResults_(deps) {
     } catch (err) {
       Logger.log('[LearningQueue] Harvest failed for row ' + rowNum + ': ' + err.message);
       sheet.getRange(rowNum, LQ.READY_STATUS + 1).setValue('ERROR_HARVEST_FAILED');
+      failed.push('row ' + rowNum + ': ' + err.message);
     }
   }
 
-  if (harvested + retried + unusable.length > 0) SpreadsheetApp.flush();
+  if (harvested + retried + unusable.length + failed.length > 0) SpreadsheetApp.flush();
   // Fails the run, so Google tells the owner: a learning run is monthly, and
   // unlike a review it has no log that would show the lost answer.
-  if (unusable.length) {
-    throw new Error('LearningQueue: no usable answer for ' + unusable.join('; ') + '. Marked ERROR_UNUSABLE_ANSWER; type READY there to ask again.');
-  }
+  const problems = [];
+  if (unusable.length) problems.push('no usable answer for ' + unusable.join('; ') + '. Marked ERROR_UNUSABLE_ANSWER; type READY there to ask again.');
+  if (failed.length) problems.push('could not finish ' + failed.join('; ') + '. Marked ERROR_HARVEST_FAILED; type EVALUATED there to try again.');
+  if (problems.length) throw new Error('LearningQueue: ' + problems.join(' '));
   return { harvested, retried };
 }
 

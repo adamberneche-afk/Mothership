@@ -2691,40 +2691,21 @@ export default async function handler(req, res) {
         # 3. MEMORY MANAGEMENT
         {
             "path": "scripts/doctor.js",
-            "content": """// Pre-flight health check for the hub + every registered spoke - checks
-// exactly the class of bug found live this session: GLOBAL_GITHUB_TOKEN
-// invalid (health-report.yml's 401, undetected through 5 straight runs)
-// and a spoke's call-hub.yml missing its hub-URL secret entirely
-// (thinkos-server/tais failing 100+ scheduled runs on an unset VERCEL_URL).
-// Both were checkable in under a second per repo - nothing before this ran
-// that check before something broke in production.
+            "content": """// Pre-flight check of the hub and every registered spoke: is the hub's
+// GitHub token valid, does each tenant's credential resolve, and can each
+// spoke's repo be read. The hub pulls from its spokes, so a spoke needs no
+// workflow or secret of its own, and none is looked for.
 //
-// Deliberately workflow_dispatch-only, no schedule (see doctor.yml) - this
-// session's whole investigation was triggered by workflows failing
-// silently on a schedule nobody was watching; adding another scheduled job
-// here risks the identical failure mode this tool exists to catch.
+// Run by hand, with no schedule (see doctor.yml): when adding a spoke,
+// rotating a credential or troubleshooting.
 //
-// A real, disclosed limitation, not overclaimed: GitHub never exposes a
-// repo secret's VALUE via any API, only its name and timestamps. The
-// per-spoke secret check below can only confirm something with the right
-// NAME exists - it would have caught a fully-unset VERCEL_URL, but not one
-// set to an empty string or a wrong value. That's a narrower net than "the
-// exact incident," and it's stated as such rather than papered over.
-//
-// Multi-tenancy: each spoke is checked using ITS OWN tenant's resolved
-// GitHub credential (decision #1 in lessons.md's multi-tenancy entry), not
-// one shared token - see checkSpokeRepoReachable/checkSpokeHasCallHubWorkflow/
-// checkSpokeHasHubUrlSecret's octokitFactory parameter. checkGlobalGithubToken
-// still checks the HUB's own token specifically (that's what it's for), via
-// the octokit instance the CLI wrapper passes in directly.
+// Each spoke is checked with its own tenant's credential, through
+// octokitFactory. Only checkGlobalGithubToken uses the hub's own token.
 //
 // Usage: node scripts/doctor.js
 
 import { Octokit } from '@octokit/rest';
 import { loadSpokesRegistry, loadTenantsRegistry, resolveTenantIdForSpoke, findTenant, resolveSecretRef } from '../lib/secrets.js';
-
-const CALL_HUB_WORKFLOW_PATH = '.github/workflows/call-hub.yml';
-const HUB_URL_SECRET_NAMES = ['VERCEL_URL', 'APPS_SCRIPT_URL'];
 
 // This exact repo's own GLOBAL_GITHUB_TOKEN, readable at Actions runtime -
 // a 401 here is precisely this session's own confirmed incident.
@@ -2755,9 +2736,10 @@ async function checkGlobalGithubToken(octokit, token) {
 // Same URL-join convention as the real AI call in autonomous_agent.js
 // (`${aiBaseUrl}/chat/completions`) - listing models is the standard,
 // low-cost way to validate an OpenAI-compatible key without spending
-// completion tokens.
+// completion tokens. No key is fine: only a hub that calls a model directly
+// has one, and ours queues its prompts for a Workspace Flow.
 async function checkAiKey(fetchImpl, aiBaseUrl, aiApiKey) {
-  if (!aiApiKey) return { label: 'AI_API_KEY', ok: false, detail: 'not configured' };
+  if (!aiApiKey) return { label: 'AI_API_KEY', ok: true, detail: 'not configured (only a hub that calls a model directly needs one)' };
   if (!aiBaseUrl) return { label: 'AI_API_KEY', ok: false, detail: 'AI_BASE_URL not configured' };
   try {
     const res = await fetchImpl(`${aiBaseUrl}/models`, { headers: { Authorization: `Bearer ${aiApiKey}` } });
@@ -2775,40 +2757,6 @@ async function checkSpokeRepoReachable(octokit, spoke) {
     return { label, ok: true, detail: 'reachable' };
   } catch (e) {
     return { label, ok: false, detail: `not reachable (${e.message})` };
-  }
-}
-
-async function checkSpokeHasCallHubWorkflow(octokit, spoke) {
-  const label = `${spoke.owner}/${spoke.repo}: call-hub.yml exists`;
-  try {
-    await octokit.repos.getContent({ owner: spoke.owner, repo: spoke.repo, path: CALL_HUB_WORKFLOW_PATH });
-    return { label, ok: true, detail: 'found' };
-  } catch (e) {
-    // A real 404 means the file genuinely doesn't exist - "not wired up" is
-    // the accurate, actionable message. Anything else (rate-limited,
-    // network error, auth problem) is a different failure entirely and
-    // shouldn't be reported as if the spoke were missing its workflow -
-    // caught this exact conflation running the real CLI against the
-    // unauthenticated API, where a rate-limit on this call looked
-    // identical to a missing file until the real status was checked.
-    if (e && e.status === 404) return { label, ok: false, detail: 'not found - spoke not wired up' };
-    return { label, ok: false, detail: `couldn't check (${e.message})` };
-  }
-}
-
-// Can only confirm a secret with the right NAME exists - see the file
-// header comment. Still catches the "totally forgot to set it" class of
-// mistake, which is a real, common failure mode on its own.
-async function checkSpokeHasHubUrlSecret(octokit, spoke) {
-  const label = `${spoke.owner}/${spoke.repo}: VERCEL_URL or APPS_SCRIPT_URL secret present`;
-  try {
-    const { data } = await octokit.request('GET /repos/{owner}/{repo}/actions/secrets', { owner: spoke.owner, repo: spoke.repo });
-    const names = (data.secrets || []).map((s) => s.name);
-    const hasOne = HUB_URL_SECRET_NAMES.some((n) => names.includes(n));
-    if (hasOne) return { label, ok: true, detail: 'present (name only - value can\\'t be verified)' };
-    return { label, ok: false, detail: 'neither VERCEL_URL nor APPS_SCRIPT_URL is set - call-hub.yml will fail' };
-  } catch (e) {
-    return { label, ok: false, detail: `couldn't list secrets (${e.message})` };
   }
 }
 
@@ -2872,8 +2820,6 @@ export async function runDoctor(octokit, { fetchImpl = fetch, env = process.env,
   for (const spoke of spokes) {
     const spokeOctokit = await resolveOctokitForSpoke(spoke);
     checks.push(await checkSpokeRepoReachable(spokeOctokit, spoke));
-    checks.push(await checkSpokeHasCallHubWorkflow(spokeOctokit, spoke));
-    checks.push(await checkSpokeHasHubUrlSecret(spokeOctokit, spoke));
   }
 
   return { checks, allOk: checks.every((c) => c.ok) };
@@ -3211,17 +3157,8 @@ jobs:
 
       - name: Run pre-flight checks against the hub and every registered spoke
         env:
-          # GLOBAL_GITHUB_TOKEN also needs read access to each spoke's
-          # Actions secrets metadata (names only, never values) to check
-          # VERCEL_URL/APPS_SCRIPT_URL is set - the same classic PAT with
-          # full repo scope already documented in README already covers this.
           GLOBAL_GITHUB_TOKEN: ${{ secrets.GLOBAL_GITHUB_TOKEN }}
-          # AI_API_KEY/AI_BASE_URL normally live only as Vercel env vars, not
-          # Actions secrets (an Actions runner can't read Vercel's env either
-          # way) - the AI_API_KEY check below reports "not configured" and
-          # is skipped gracefully unless you also mirror these two as Actions
-          # secrets on this repo, the same way GLOBAL_GITHUB_TOKEN already
-          # has to be mirrored to reach an Actions runner at all.
+          # Optional: only a hub that calls a model directly has these.
           AI_API_KEY: ${{ secrets.AI_API_KEY }}
           AI_BASE_URL: ${{ secrets.AI_BASE_URL }}
         run: node scripts/doctor.js"""
