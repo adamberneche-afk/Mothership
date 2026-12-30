@@ -23,4 +23,4 @@
 //   4. clasp push, then clasp deploy -i <id> -V <n> to actually promote it
 //      (pushing HEAD alone does not update the live web app's /exec
 //      deployment).
-const DEPLOY_VERSION_SHA = 'd9f98abe5c3aecbefb078f0bc31672488d2dba12'; // stamped by scripts/deploy-drift-stamp.js - never hand-edit
+const DEPLOY_VERSION_SHA = 'f9d390d0b97515c16790228d20cafb7db18a3cce'; // stamped by scripts/deploy-drift-stamp.js - never hand-edit
