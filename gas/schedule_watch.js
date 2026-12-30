@@ -1,12 +1,11 @@
-// Judges whether scheduled GitHub workflows still run. Used from both sides,
-// so that neither can stop unnoticed:
+// Judges whether a scheduled GitHub workflow still runs. One file, the same in
+// every place that asks. Change it in Mothership, then copy it out:
 //
-//   weekly_jobs.js (Google) looks at every scheduled workflow in every active
-//     spoke, their watchdogs included, for the weekly health report.
-//   scripts/watchdog.js (GitHub Actions) loads this file for this repo's own
-//     workflows, and to check that the hub's weekly health report still comes.
+//   Mothership  gas/schedule_watch.js, used by the hub (weekly_jobs.js, for
+//               every spoke) and by scripts/watchdog.js
+//   KOS, Argoloth, TSO   tools/watchdog/schedule-rules.js
 //
-// Nothing here calls GitHub or Google, so the same code runs in both places.
+// Nothing here calls GitHub or Google.
 
 // A plain text check, not a YAML parse, so that a workflow file with an error
 // in it is still looked at.
@@ -90,20 +89,7 @@ function judgeScheduledWorkflow_(content, lastRun, now, more) {
   return { state: 'stopped', text: `${what}, and it should run at least every ${gapDays} day(s).${why}` };
 }
 
-const HEALTH_REPORT_ISSUE_LABEL = 'mothership-health-report';
-const HEALTH_REPORT_ISSUE_TITLE = 'Mothership Health Report';
-// In every report from a hub that this check is meant for. A report without
-// it is from before the hub ran its own weekly jobs.
-const HEALTH_REPORT_MARKER = '<!-- hub-weekly-report -->';
-const HEALTH_REPORT_MAX_AGE_DAYS = 9; // weekly, and two days' grace
-
-// Whether the hub's weekly report still comes, from its issue's text (null
-// for no issue). Returns { state, text }: 'ok', 'stopped' or 'not-started'.
-function judgeHubReport_(issueBody, now) {
-  if (!issueBody || !issueBody.includes(HEALTH_REPORT_MARKER)) {
-    return { state: 'not-started', text: 'The hub has not published a weekly report of its own yet, so there is nothing to check.' };
-  }
-  const at = (issueBody.match(/Generated: (\S+)/) || [])[1];
-  if ((now - new Date(at)) / SCHEDULE_DAY_MS <= HEALTH_REPORT_MAX_AGE_DAYS) return { state: 'ok', text: `The hub's weekly report came on ${at.slice(0, 10)}.` };
-  return { state: 'stopped', text: `The hub's weekly report has stopped: the last one is from ${String(at).slice(0, 10)}. In the hub's editor, run showWeeklyJobsStatus() and look at its triggers.` };
+// Apps Script has no `module`; Node does.
+if (typeof module === 'object') {
+  module.exports = { hasScheduleTrigger_, longestScheduleGapDays_, judgeScheduledWorkflow_ };
 }

@@ -39,6 +39,11 @@ const HUB_REPO = process.env.HUB_GITHUB_REPO || 'Mothership';
 const WATCHDOG_ISSUE_LABEL = 'mothership-watchdog';
 const WATCHDOG_ISSUE_TITLE = 'Mothership Scheduled-Job Watchdog';
 const WORKFLOWS_DIR = '.github/workflows';
+// The hub's weekly report, as gas/weekly_jobs.js writes it.
+const HEALTH_REPORT_ISSUE_LABEL = 'mothership-health-report';
+const HEALTH_REPORT_ISSUE_TITLE = 'Mothership Health Report';
+const HEALTH_REPORT_MARKER = '<!-- hub-weekly-report -->';
+const HEALTH_REPORT_MAX_AGE_DAYS = 9; // weekly, and two days' grace
 
 export function listWorkflowFiles(dir = WORKFLOWS_DIR) {
   if (!existsSync(dir)) return [];
@@ -46,12 +51,11 @@ export function listWorkflowFiles(dir = WORKFLOWS_DIR) {
 }
 
 // The rules for a scheduled workflow, shared with the hub, which applies them
-// to every spoke. Apps Script files have no exports, hence the wrapper.
-const { hasScheduleTrigger_, longestScheduleGapDays_, judgeScheduledWorkflow_, judgeHubReport_, HEALTH_REPORT_ISSUE_LABEL, HEALTH_REPORT_ISSUE_TITLE } =
-  vm.runInThisContext(`(() => {
-${readFileSync(new URL('../gas/schedule_watch.js', import.meta.url), 'utf8')}
-return { hasScheduleTrigger_, longestScheduleGapDays_, judgeScheduledWorkflow_, judgeHubReport_, HEALTH_REPORT_ISSUE_LABEL, HEALTH_REPORT_ISSUE_TITLE };
-})()`, { filename: 'gas/schedule_watch.js' });
+// to every spoke. Run as text because this package is ES modules and the hub's
+// files are plain scripts.
+const rules = {};
+vm.runInThisContext(`((module) => {${readFileSync(new URL('../gas/schedule_watch.js', import.meta.url), 'utf8')}\n})`, { filename: 'gas/schedule_watch.js' })(rules);
+const { hasScheduleTrigger_, longestScheduleGapDays_, judgeScheduledWorkflow_ } = rules.exports;
 export { hasScheduleTrigger_ as hasScheduleTrigger, longestScheduleGapDays_ as longestScheduleGapDays };
 
 // Runs actionlint against every workflow file in one pass. Returns a map
@@ -84,9 +88,16 @@ export function runActionlint(dir = WORKFLOWS_DIR, { actionlintBin = 'actionlint
       for (const f of Object.keys(results)) results[f].push(reason);
       return results;
     }
+    let named = 0;
     for (const line of output.split('\n')) {
       const m = line.match(/^\.github\/workflows\/([^:]+):/);
-      if (m && results[m[1]] !== undefined) results[m[1]].push(line.trim());
+      if (m && results[m[1]] !== undefined) { results[m[1]].push(line.trim()); named++; }
+    }
+    // It failed without naming a file (a crash, a bad config), so nothing
+    // was checked.
+    if (!named) {
+      const reason = `actionlint failed without naming a file: ${output.trim().split('\n')[0]}`;
+      for (const f of Object.keys(results)) results[f].push(reason);
     }
     return results;
   }
@@ -109,6 +120,7 @@ export async function checkScheduledWorkflowRuns(octokit, owner, repo, { dir = W
         verdict = judgeScheduledWorkflow_(content, run, now, { changedAt: commits[0] && commits[0].commit.committer.date, workflowState: workflow.state });
       }
       if (verdict.state === 'failed' || verdict.state === 'stopped') findings.push({ file: f, issue: verdict.text });
+      if (verdict.state === 'off') findings.push({ file: f, issue: verdict.text, note: true });
     } catch (e) {
       findings.push({ file: f, issue: `could not check its scheduled runs: ${e.message}` });
     }
@@ -116,11 +128,22 @@ export async function checkScheduledWorkflowRuns(octokit, owner, repo, { dir = W
   return findings;
 }
 
+// Whether the hub's weekly report still comes, from its issue's text (null for
+// no issue): 'ok', 'stopped', or 'not-started' before the hub's first one.
+export function judgeHubReport(issueBody, now) {
+  if (!issueBody || !issueBody.includes(HEALTH_REPORT_MARKER)) {
+    return { state: 'not-started', text: 'The hub has not published a weekly report of its own yet, so there is nothing to check.' };
+  }
+  const at = (issueBody.match(/Generated: (\S+)/) || [])[1];
+  if ((now - new Date(at)) / 86400000 <= HEALTH_REPORT_MAX_AGE_DAYS) return { state: 'ok', text: `The hub's weekly report came on ${at.slice(0, 10)}.` };
+  return { state: 'stopped', text: `The hub's weekly report has stopped: the last one is from ${String(at).slice(0, 10)}. In the hub's editor, run showWeeklyJobsStatus() and look at its triggers.` };
+}
+
 export async function checkHubReport(octokit, owner, repo, { now = new Date() } = {}) {
   try {
     const { data } = await octokit.issues.listForRepo({ owner, repo, state: 'all', labels: HEALTH_REPORT_ISSUE_LABEL, per_page: 10 });
     const issue = data.find((i) => i.title === HEALTH_REPORT_ISSUE_TITLE);
-    return judgeHubReport_(issue ? issue.body : null, now);
+    return judgeHubReport(issue ? issue.body : null, now);
   } catch (e) {
     return { state: 'unknown', text: `Could not check the hub's weekly report: ${e.message}` };
   }
@@ -148,7 +171,7 @@ export function buildWatchdogReport({ yamlFindings, runFindings, hubReport, chec
   if (runFindings.length === 0) {
     lines.push("✅ Every scheduled workflow has run on time, and its most recent run concluded successfully.");
   } else {
-    for (const f of runFindings) lines.push(`- ❌ **${f.file}** — ${f.issue}`);
+    for (const f of runFindings) lines.push(`- ${f.note ? '⏸️' : '❌'} **${f.file}** — ${f.issue}`);
   }
   lines.push('', "## The hub's weekly report");
   lines.push(`${hubReportIsAProblem(hubReport) ? '❌' : hubReport.state === 'ok' ? '✅' : '⏳'} ${hubReport.text}`);
@@ -188,7 +211,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       const body = buildWatchdogReport({ yamlFindings, runFindings, hubReport, checkedAt: new Date().toISOString() });
       const result = await publishWatchdogReport(octokit, body);
       console.log(`Watchdog report ${result.action}: ${result.issueUrl}`);
-      const hasFailures = Object.values(yamlFindings).some((e) => e.length > 0) || runFindings.length > 0 || hubReportIsAProblem(hubReport);
+      const hasFailures = Object.values(yamlFindings).some((e) => e.length > 0) || runFindings.some((f) => !f.note) || hubReportIsAProblem(hubReport);
       process.exitCode = hasFailures ? 1 : 0;
     })
     .catch((err) => {

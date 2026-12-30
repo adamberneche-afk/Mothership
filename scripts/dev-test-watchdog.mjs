@@ -206,7 +206,7 @@ async function testFlagsAScheduledWorkflowThatStoppedRunning() {
     const octokit = makeFakeOctokitForRuns({ 'w.yml': [{ conclusion: 'success', html_url: 'https://x/3', created_at: createdAt }].slice(createdAt === null ? 1 : 0) }, lookUp);
     const findings = await checkScheduledWorkflowRuns(octokit, 'o', 'r', { dir, now: NOW });
     rmSync(dir, { recursive: true, force: true });
-    return findings.length ? findings[0].issue : null;
+    return findings.length ? `${findings[0].note ? 'NOTE ' : ''}${findings[0].issue}` : null;
   };
   const weekly = scheduledFor('0 7 * * 2');
   const monthly = scheduledFor('0 4 1 * *');
@@ -217,7 +217,7 @@ async function testFlagsAScheduledWorkflowThatStoppedRunning() {
   check('a monthly run 58 days old has stopped', /stopped running/.test(await issueFor(monthly, '2026-11-01T04:00:00Z')));
   check('a schedule added two hours ago has not come round yet', await issueFor(weekly, null, { changedAt: '2026-12-29T13:00:00Z' }) === null);
   check('one added two weeks ago that never ran has stopped', /never had/.test(await issueFor(weekly, null, { changedAt: '2026-12-15T13:00:00Z' })));
-  check('one switched off by hand is left alone', await issueFor(weekly, '2026-11-01T07:00:00Z', { state: 'disabled_manually' }) === null);
+  check('one switched off by hand is shown as a note', /^NOTE switched off by hand/.test(await issueFor(weekly, '2026-11-01T07:00:00Z', { state: 'disabled_manually' })));
   check('one GitHub switched off says so', /quiet for 60 days/.test(await issueFor(weekly, '2026-11-01T07:00:00Z', { state: 'disabled_inactivity' })));
   check('a run with no date is flagged, not passed', /stopped running/.test(await issueFor(weekly, undefined)));
   check('a schedule it cannot read is flagged, not passed', /could not check its scheduled runs.*cron/.test(await issueFor('on:\n  schedule:\n    - cron: \'soon\'\n', '2026-12-29T07:00:00Z')));
@@ -237,6 +237,14 @@ async function testHubReport() {
   }
   const down = await checkHubReport({ issues: { listForRepo: async () => { throw new Error('502'); } } }, 'o', 'r', { now: NOW });
   check('a failed read is a problem', down.state === 'unknown' && hubReportIsAProblem(down) && down.text.includes('502'));
+}
+
+function testRunActionlintCrashIsNotClean() {
+  console.log('runActionlint: a crash that names no file is a finding on every file, not clean');
+  const dir = makeWorkflowsDir({ 'a.yml': 'on: push', 'b.yml': 'on: push' });
+  const results = runActionlint(dir, { execFn: () => { throw Object.assign(new Error('exit 2'), { status: 2, stderr: 'panic: runtime error' }); } });
+  rmSync(dir, { recursive: true, force: true });
+  check('both files are flagged, with the reason', ['a.yml', 'b.yml'].every((f) => /without naming a file: panic/.test(results[f][0])));
 }
 
 // --- buildWatchdogReport -----------------------------------------------------
@@ -306,6 +314,7 @@ async function main() {
   testScheduleGapIsReadFromTheCronLine();
   await testFlagsAScheduledWorkflowThatStoppedRunning();
   await testHubReport();
+  testRunActionlintCrashIsNotClean();
   testReportShowsAllCleanWhenNothingFailed();
   testReportListsBothKindsOfFindingWhenPresent();
   await testCreatesTheIssueWhenNoneExistsYet();

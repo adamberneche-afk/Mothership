@@ -24,7 +24,11 @@
 // Each job's last run is kept in WEEKLY_JOBS_STATUS (showWeeklyJobsStatus()).
 // Any job can be run by hand from the editor at any time.
 
-// The report's label, title and marker are in schedule_watch.js.
+const HEALTH_REPORT_ISSUE_LABEL = 'mothership-health-report';
+const HEALTH_REPORT_ISSUE_TITLE = 'Mothership Health Report';
+// In every report this file writes. scripts/watchdog.js looks for it, to tell
+// these from the reports made before the hub ran its own weekly jobs.
+const HEALTH_REPORT_MARKER = '<!-- hub-weekly-report -->';
 const HEALTH_REPORT_WINDOW_DAYS = 7;
 const DECISION_LOG_ARCHIVE_PATH = 'ai_decision_log_archive.json';
 const DECISION_LOG_RETENTION_DAYS = 90;

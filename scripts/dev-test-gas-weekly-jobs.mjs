@@ -7,6 +7,7 @@
 
 import { loadGasGlobals } from './gas-test-harness.mjs';
 import { makeFakeLogger, makeFakeSheet } from './gas-sheet-fakes.mjs';
+import { judgeHubReport } from './watchdog.js';
 
 let failures = 0;
 function check(name, condition) {
@@ -197,7 +198,7 @@ console.log("health report: the hub watches every spoke's scheduled workflows, t
   const fine = run({ runs: good });
   check('all on time: no alarm, and the scheduled ones are counted', fine.error === null && fine.body.includes('| 2 of 2 running and passing |'));
   check('a spoke with scheduled jobs and no watchdog says so', fine.body.includes('1 of 1 running and passing<br>no watchdog'));
-  check("the report carries what this repo's watchdog looks for", ctx.judgeHubReport_(fine.body, NOW).state === 'ok');
+  check("the report carries what this repo's watchdog looks for", judgeHubReport(fine.body, NOW).state === 'ok');
 
   const stopped = run({ runs: { ...good, 'o/a:watchdog.yml': at(20) } });
   check('a watchdog that stopped fails the run by name', /o\/a: watchdog\.yml has stopped running: .*2026-12-08/.test(stopped.error || ''));
