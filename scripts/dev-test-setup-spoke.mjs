@@ -48,7 +48,7 @@ inFolder({ 'lessons.md': 'my own lessons' }, [], ({ output, has, read }) => {
 console.log('a Vercel hub, named with --hub-url, still gets its hand-run workflow');
 inFolder({}, ['--hub-url', 'https://hub.example.com'], ({ output, has, read }) => {
   check('it is written, with no schedule', has(CALL_HUB) && /workflow_dispatch/.test(read(CALL_HUB)) && !/^\s*schedule:/m.test(read(CALL_HUB)));
-  check('the address is printed, not written into the file', output.includes('VERCEL_URL: https://hub.example.com') && !read(CALL_HUB).includes('hub.example.com'));
+  check('the address is printed, not written into the file', output.includes('VERCEL_URL: https://hub.example.com') && !/https?:/.test(read(CALL_HUB)) && /VERCEL_URL: \$\{\{ secrets\.VERCEL_URL \}\}/.test(read(CALL_HUB)));
 });
 
 console.log('');
