@@ -1,7 +1,7 @@
 [
   {
     "tenantId": "default",
-    "name": "Default (pre-multi-tenancy spokes)",
+    "name": "The hub owner's own repos",
     "status": "active",
     "plan": "internal",
     "quota": { "reviewsPerMonth": null },
