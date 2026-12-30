@@ -30,7 +30,7 @@ between work outstanding and a decision already made.
 |---|---|---|
 | 1 | **CodeQL** | Every language actually present in the repo. Rust uses `build-mode: none` — `autobuild` is unsupported and fails hard (CodeQL 2.27.0). |
 | 2 | **Dependabot** | Every package ecosystem in the repo, plus `github-actions` itself. Actions are pinned to a commit with the version in a comment, never a bare tag; Dependabot moves the pins. |
-| 3 | **watchdog** | `actionlint` over every workflow file, plus the last run of every `schedule`-triggered workflow: did it succeed, and is it as recent as its schedule says? (The second question is in Mothership's copy only so far.) Weekly. |
+| 3 | **watchdog** | `actionlint` over every workflow file, plus the last run of every `schedule`-triggered workflow: did it succeed, and is it as recent as its schedule says? (The second question is in Mothership's copy only. The hub asks it of every spoke each week, and Mothership's watchdog checks on the hub.) Weekly. |
 | 4 | **Tests gated in CI** | A required check that runs the repo's real test suite on every PR. |
 | 5 | **docs-check** | A PR adding a new capability file must touch that area's docs. |
 | 6 | **doc-currency** | Docs may not cite a file or a function that no longer exists in the repo. A line carrying a `doc-currency:ignore` marker is skipped, and a path that is legitimately never present here (a spoke's file, a gitignored one) is declared in `floor.json`'s `knownAbsentPaths` — a map, so each entry carries its written reason. |

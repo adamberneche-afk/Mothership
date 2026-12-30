@@ -94,8 +94,8 @@ function makeGithubClient(httpFetch, token) {
           body: { message, content, sha, branch }
         }),
 
-      listCommits: ({ owner, repo, per_page, page }) =>
-        request(httpFetch, token, 'get', `/repos/${owner}/${repo}/commits`, { query: { per_page, page } }),
+      listCommits: ({ owner, repo, path, per_page, page }) =>
+        request(httpFetch, token, 'get', `/repos/${owner}/${repo}/commits`, { query: { path, per_page, page } }),
 
       getCommit: ({ owner, repo, ref }) =>
         request(httpFetch, token, 'get', `/repos/${owner}/${repo}/commits/${ref}`),
@@ -109,6 +109,13 @@ function makeGithubClient(httpFetch, token) {
         request(httpFetch, token, 'post', `/repos/${owner}/${repo}/dispatches`, {
           body: { event_type, client_payload }
         })
+    },
+    actions: {
+      listWorkflowRuns: ({ owner, repo, workflow_id, event, per_page }) =>
+        request(httpFetch, token, 'get', `/repos/${owner}/${repo}/actions/workflows/${workflow_id}/runs`, { query: { event, per_page } }),
+
+      getWorkflow: ({ owner, repo, workflow_id }) =>
+        request(httpFetch, token, 'get', `/repos/${owner}/${repo}/actions/workflows/${workflow_id}`)
     },
     issues: {
       listForRepo: ({ owner, repo, state, labels, sort, direction, per_page }) =>

@@ -42,6 +42,7 @@ export const GAS_PROJECT_FILES = [
   'gas/queue_answerer.js',
   'gas/recursive_learning.js',
   'gas/review_queue.js',
+  'gas/schedule_watch.js',
   'gas/settings.js',
   'gas/spoke_poller.js',
   'gas/weekly_jobs.js'

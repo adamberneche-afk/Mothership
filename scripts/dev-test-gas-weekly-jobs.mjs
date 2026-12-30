@@ -42,9 +42,10 @@ function httpError(status) {
 
 // files: { 'o/a:path': value } (a string is stored as is, anything else as
 // JSON). issues: { 'o/a': [issue] }. failing: { 'o/a': status } fails every
-// read of that repo. conflicts: how many
-// writes (to conflictPath, if given) answer 409 first.
-function makeGithub({ files = {}, issues = {}, failing = {}, conflicts = 0, conflictPath = '' } = {}) {
+// read of that repo. runs: { 'o/a:watchdog.yml': run }, its last scheduled
+// one. workflowState and changedAt answer for every workflow. conflicts: how
+// many writes (to conflictPath, if given) answer 409 first.
+function makeGithub({ files = {}, issues = {}, failing = {}, runs = {}, workflowState = 'active', changedAt = daysAgo(300), conflicts = 0, conflictPath = '' } = {}) {
   const store = Object.fromEntries(Object.entries(files).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)]));
   const commits = [];
   const reads = [];
@@ -63,6 +64,8 @@ function makeGithub({ files = {}, issues = {}, failing = {}, conflicts = 0, conf
         guard(owner, repo);
         const key = `${owner}/${repo}:${path}`;
         const text = store[key];
+        const inFolder = Object.keys(store).filter((k) => k.startsWith(`${key}/`));
+        if (inFolder.length) return { data: inFolder.map((k) => ({ name: k.slice(key.length + 1) })) };
         if (text === undefined) throw httpError(404);
         return { data: { content: b64(text), sha: shaOf(key) } };
       },
@@ -74,7 +77,16 @@ function makeGithub({ files = {}, issues = {}, failing = {}, conflicts = 0, conf
         store[key] = unb64(content);
         commits.push(message);
         return { data: {} };
-      }
+      },
+      listCommits: () => ({ data: [{ commit: { committer: { date: changedAt } } }] })
+    },
+    actions: {
+      listWorkflowRuns: ({ owner, repo, workflow_id }) => {
+        const run = runs[`${owner}/${repo}:${workflow_id}`];
+        if (typeof run === 'number') throw httpError(run);
+        return { data: { workflow_runs: run ? [run] : [] } };
+      },
+      getWorkflow: () => ({ data: { state: workflowState } })
     },
     issues: {
       listForRepo: ({ owner, repo, labels }) => {
@@ -102,7 +114,7 @@ function makeProps(initial = {}) {
   return { getProperty: (k) => (store[k] !== undefined ? store[k] : null), setProperty: (k, v) => { store[k] = String(v); } };
 }
 
-const FILES = ['constants.js', 'github.js', 'review_queue.js', 'autonomous_agent.js', 'spoke_poller.js', 'recursive_learning.js', 'weekly_jobs.js'];
+const FILES = ['constants.js', 'github.js', 'review_queue.js', 'autonomous_agent.js', 'spoke_poller.js', 'recursive_learning.js', 'schedule_watch.js', 'weekly_jobs.js'];
 const freshContext = (seed = {}) => loadGasGlobals(...FILES, { Logger: makeFakeLogger(), ...seed });
 
 function deps(github, extra = {}) {
@@ -165,6 +177,42 @@ console.log('health report: a spoke that cannot be read is an error, and the rep
   check('the run fails, naming both spokes', /o\/a: .*401/.test(message) && /o\/b: .*not valid JSON/.test(message));
   check('the report shows the errors, not zeros', /\| o\/a \| - \| - \| - \| error:/.test(reports(g)[0].body) && /\| o\/b \| - \| - \| - \| error:/.test(reports(g)[0].body));
   check('the status record says why', /401/.test(JSON.parse(d.props.getProperty('WEEKLY_JOBS_STATUS')).healthReport.error));
+}
+
+console.log("health report: the hub watches every spoke's scheduled workflows, their watchdogs included");
+{
+  const weekly = "on:\n  schedule:\n    - cron: '0 6 * * 2'\n";
+  const at = (n, conclusion = 'success') => ({ created_at: daysAgo(n), conclusion, html_url: 'https://x/run' });
+  const files = {
+    'o/a:.github/workflows/watchdog.yml': weekly, 'o/a:.github/workflows/codeql.yml': weekly, 'o/a:.github/workflows/ci.yml': 'on:\n  push:\n', 'o/a:.github/workflows/notes.md': weekly,
+    'o/b:.github/workflows/report.yml': weekly
+  };
+  const run = (options) => {
+    const g = makeGithub({ files, ...options });
+    const error = thrownBy(() => ctx.runWeeklyJob_('healthReport', ctx.runHealthReport_, deps(g)));
+    return { error, body: reports(g)[0].body };
+  };
+  const good = { 'o/a:watchdog.yml': at(6), 'o/a:codeql.yml': at(6), 'o/b:report.yml': at(6) };
+
+  const fine = run({ runs: good });
+  check('all on time: no alarm, and the scheduled ones are counted', fine.error === null && fine.body.includes('| 2 of 2 running and passing |'));
+  check('a spoke with scheduled jobs and no watchdog says so', fine.body.includes('1 of 1 running and passing<br>no watchdog'));
+  check("the report carries what this repo's watchdog looks for", ctx.judgeHubReport_(fine.body, NOW).state === 'ok');
+
+  const stopped = run({ runs: { ...good, 'o/a:watchdog.yml': at(20) } });
+  check('a watchdog that stopped fails the run by name', /o\/a: watchdog\.yml has stopped running: .*2026-12-08/.test(stopped.error || ''));
+  check('and is in the report', /1 of 2 running and passing<br>\*\*watchdog\.yml has stopped/.test(stopped.body));
+
+  const failed = run({ runs: { ...good, 'o/a:codeql.yml': at(1, 'failure') } });
+  check('one that ran and failed is in the report, without failing this run', failed.error === null && /codeql\.yml: last scheduled run concluded 'failure'/.test(failed.body));
+
+  const fresh = run({ runs: { ...good, 'o/a:codeql.yml': undefined }, changedAt: daysAgo(0) });
+  check('a schedule added today is no alarm', fresh.error === null && /codeql\.yml: its schedule is new/.test(fresh.body));
+  check('one switched off by hand is no alarm', run({ runs: { ...good, 'o/a:codeql.yml': at(90) }, workflowState: 'disabled_manually' }).error === null);
+
+  const unread = run({ runs: { ...good, 'o/a:codeql.yml': 403 } });
+  check('runs it may not read are an error, and the other numbers stay', /o\/a: could not check its scheduled jobs: .*403/.test(unread.error || '') && /\| o\/a \| 0 \| 0 \| n\/a \|.*could not check/.test(unread.body));
+  check('no workflows folder is no alarm', run({ files: {} }).error === null);
 }
 
 console.log('all jobs: an unreadable registry fails the run, and an inactive spoke is left alone');
