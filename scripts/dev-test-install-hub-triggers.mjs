@@ -43,7 +43,7 @@ function hubContext({ adminToken = 'tok-1', existing = [] } = {}) {
   const props = adminToken ? { ADMIN_SETTINGS_TOKEN: adminToken } : {};
   const ScriptApp = fakeScriptApp(existing);
   const ctx = loadGasGlobals('constants.js', 'github.js', 'review_queue.js', 'autonomous_agent.js',
-    'deploy_version_report.js', 'spoke_poller.js', 'flow_monitor.js', 'weekly_jobs.js', 'settings.js', {
+    'deploy_version_report.js', 'spoke_poller.js', 'flow_monitor.js', 'schedule_watch.js', 'weekly_jobs.js', 'settings.js', {
       ScriptApp,
       Logger: makeFakeLogger(),
       PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => (props[k] !== undefined ? props[k] : null) }) }
@@ -93,7 +93,7 @@ function testDoPostRoutesAndMapsUnauthorized() {
   const props = { ADMIN_SETTINGS_TOKEN: 'tok-1' };
   const ScriptApp = fakeScriptApp();
   const ctx = loadGasGlobals('constants.js', 'github.js', 'review_queue.js', 'autonomous_agent.js', 'recursive_learning.js',
-    'deploy_version_marker.js', 'deploy_version_report.js', 'spoke_poller.js', 'flow_monitor.js', 'weekly_jobs.js', 'settings.js', 'Code.js', {
+    'deploy_version_marker.js', 'deploy_version_report.js', 'spoke_poller.js', 'flow_monitor.js', 'schedule_watch.js', 'weekly_jobs.js', 'settings.js', 'Code.js', {
       ScriptApp,
       Logger: makeFakeLogger(),
       UrlFetchApp: { fetch: () => ({ getResponseCode: () => 404, getContentText: () => '{}' }) },

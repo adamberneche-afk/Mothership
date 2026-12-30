@@ -23,7 +23,8 @@ export const gasConfig = (pattern, sharedNames) => ({
   files: [pattern],
   languageOptions: {
     sourceType: 'script',
-    globals: { ...globals.es2021, ...Object.fromEntries([...APPS_SCRIPT, ...sharedNames].map((name) => [name, 'readonly'])) }
+    // schedule_watch.js also runs in Node, where `module` exists.
+    globals: { ...globals.es2021, ...Object.fromEntries([...APPS_SCRIPT, ...sharedNames, ...(pattern === 'gas/schedule_watch.js' ? ['module'] : [])].map((name) => [name, 'readonly'])) }
   },
   rules: {
     ...js.configs.recommended.rules,

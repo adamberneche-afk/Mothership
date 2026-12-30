@@ -3,8 +3,9 @@ name: Watchdog
 # Closes this project's own founding-incident gap — see scripts/watchdog.js's
 # header comment. Runs the day after codeql's weekly schedule,
 # so a failure from this week is visible without much lag.
-# It sees GitHub Actions only: the hub's own scheduled jobs
-# (gas/weekly_jobs.js) report a failure through Apps Script.
+# It also checks that the hub's weekly report still comes. The hub, on
+# Google, watches this workflow and every other repo's in return
+# (gas/schedule_watch.js).
 on:
   schedule:
     - cron: '0 7 * * 2'  # Weekly, Tuesday 07:00 UTC
@@ -32,7 +33,7 @@ jobs:
         # Pinned to the same version as ci.yml's workflow-lint job.
         run: bash <(curl -sSfL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.7/scripts/download-actionlint.bash) 1.7.7
 
-      - name: Check every workflow file is valid and every scheduled workflow's last run succeeded
+      - name: Check the workflow files, the scheduled runs and the hub's weekly report
         # The built-in token, not GLOBAL_GITHUB_TOKEN: everything this job
         # reads and writes is in this repo. On the shared secret, the alarm
         # died with the jobs it watches - GLOBAL_GITHUB_TOKEN went bad and

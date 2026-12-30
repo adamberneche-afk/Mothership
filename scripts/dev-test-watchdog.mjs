@@ -12,6 +12,8 @@ import {
   longestScheduleGapDays,
   runActionlint,
   checkScheduledWorkflowRuns,
+  checkHubReport,
+  hubReportIsAProblem,
   buildWatchdogReport,
   publishWatchdogReport
 } from './watchdog.js';
@@ -43,7 +45,9 @@ function makeWorkflowsDir(files) {
   return dir;
 }
 
-function makeFakeOctokitForRuns(runsByWorkflow) {
+// changedAt and state answer for every workflow: when its file last changed,
+// and whether GitHub has it switched on.
+function makeFakeOctokitForRuns(runsByWorkflow, { changedAt = '2026-01-01T00:00:00Z', state = 'active' } = {}) {
   const calls = [];
   return {
     calls,
@@ -53,8 +57,10 @@ function makeFakeOctokitForRuns(runsByWorkflow) {
         const runs = runsByWorkflow[workflow_id];
         if (runs === undefined) throw new Error(`unexpected workflow_id: ${workflow_id}`);
         return { data: { workflow_runs: runs } };
-      }
-    }
+      },
+      getWorkflow: async () => ({ data: { state } })
+    },
+    repos: { listCommits: async () => ({ data: [{ commit: { committer: { date: changedAt } } }] }) }
   };
 }
 
@@ -167,7 +173,7 @@ async function testChecksOnlyScheduledWorkflowsNotEveryFile() {
 async function testFlagsAFailedLastScheduledRun() {
   console.log('checkScheduledWorkflowRuns flags a scheduled workflow whose last run concluded failure');
   const dir = makeWorkflowsDir({ 'scheduled.yml': SCHEDULED_WORKFLOW });
-  const octokit = makeFakeOctokitForRuns({ 'scheduled.yml': [{ conclusion: 'failure', html_url: 'https://x/2' }] });
+  const octokit = makeFakeOctokitForRuns({ 'scheduled.yml': [{ conclusion: 'failure', html_url: 'https://x/2', created_at: '2026-12-29T08:00:00Z' }] });
   const findings = await checkScheduledWorkflowRuns(octokit, 'o', 'r', { dir, now: NOW });
   check('exactly one finding', findings.length === 1);
   check('finding names the file and the real run URL', findings[0].file === 'scheduled.yml' && findings[0].issue.includes('https://x/2'));
@@ -178,7 +184,7 @@ async function testFlagsAScheduledWorkflowWithNoRunHistoryAtAll() {
   const dir = makeWorkflowsDir({ 'scheduled.yml': SCHEDULED_WORKFLOW });
   const octokit = makeFakeOctokitForRuns({ 'scheduled.yml': [] });
   const findings = await checkScheduledWorkflowRuns(octokit, 'o', 'r', { dir, now: NOW });
-  check('flags the missing run history', findings.length === 1 && findings[0].issue.includes('never had a scheduled run'));
+  check('flags the missing run history', findings.length === 1 && /never had a scheduled run/.test(findings[0].issue));
   rmSync(dir, { recursive: true, force: true });
 }
 
@@ -195,29 +201,57 @@ function testScheduleGapIsReadFromTheCronLine() {
 
 async function testFlagsAScheduledWorkflowThatStoppedRunning() {
   console.log('checkScheduledWorkflowRuns flags a green last run that is older than its own schedule allows, and nothing earlier');
-  const issueFor = async (workflow, createdAt) => {
+  const issueFor = async (workflow, createdAt, lookUp) => {
     const dir = makeWorkflowsDir({ 'w.yml': workflow });
-    const octokit = makeFakeOctokitForRuns({ 'w.yml': [{ conclusion: 'success', html_url: 'https://x/3', created_at: createdAt }] });
+    const octokit = makeFakeOctokitForRuns({ 'w.yml': [{ conclusion: 'success', html_url: 'https://x/3', created_at: createdAt }].slice(createdAt === null ? 1 : 0) }, lookUp);
     const findings = await checkScheduledWorkflowRuns(octokit, 'o', 'r', { dir, now: NOW });
     rmSync(dir, { recursive: true, force: true });
-    return findings.length ? findings[0].issue : null;
+    return findings.length ? `${findings[0].note ? 'NOTE ' : ''}${findings[0].issue}` : null;
   };
   const weekly = scheduledFor('0 7 * * 2');
   const monthly = scheduledFor('0 4 1 * *');
   check('a weekly run 8 days old is only late', await issueFor(weekly, '2026-12-21T15:00:00Z') === null);
   const stopped = await issueFor(weekly, '2026-12-15T07:00:00Z');
-  check('a weekly run 14 days old has stopped, with the date and the link', /stopped running.*2026-12-15.*every 7 day.*https:\/\/x\/3/.test(stopped));
+  check('a weekly run 14 days old has stopped, with the date and the link', /stopped running.*2026-12-15.*https:\/\/x\/3.*every 7 day/.test(stopped));
   check('a monthly run 28 days old is fine', await issueFor(monthly, '2026-12-01T04:00:00Z') === null);
   check('a monthly run 58 days old has stopped', /stopped running/.test(await issueFor(monthly, '2026-11-01T04:00:00Z')));
+  check('a schedule added two hours ago has not come round yet', await issueFor(weekly, null, { changedAt: '2026-12-29T13:00:00Z' }) === null);
+  check('one added two weeks ago that never ran has stopped', /never had/.test(await issueFor(weekly, null, { changedAt: '2026-12-15T13:00:00Z' })));
+  check('one switched off by hand is shown as a note', /^NOTE switched off by hand/.test(await issueFor(weekly, '2026-11-01T07:00:00Z', { state: 'disabled_manually' })));
+  check('one GitHub switched off says so', /quiet for 60 days/.test(await issueFor(weekly, '2026-11-01T07:00:00Z', { state: 'disabled_inactivity' })));
   check('a run with no date is flagged, not passed', /stopped running/.test(await issueFor(weekly, undefined)));
   check('a schedule it cannot read is flagged, not passed', /could not check its scheduled runs.*cron/.test(await issueFor('on:\n  schedule:\n    - cron: \'soon\'\n', '2026-12-29T07:00:00Z')));
+}
+
+async function testHubReport() {
+  console.log("checkHubReport notices when the hub's weekly report stops, and waits for the first one");
+  const report = (body) => checkHubReport({ issues: { listForRepo: async () => ({ data: body === null ? [] : [{ title: 'Mothership Health Report', body }] }) } }, 'o', 'r', { now: NOW });
+  const body = (at) => `# Mothership Health Report\n\nGenerated: ${at} · Window: last 7 days\n<!-- hub-weekly-report -->\n`;
+  check('8 days old is fine', (await report(body('2026-12-21T15:00:00.000Z'))).state === 'ok');
+  const old = await report(body('2026-12-14T06:00:00.000Z'));
+  check('15 days old has stopped, with the date', old.state === 'stopped' && old.text.includes('2026-12-14') && hubReportIsAProblem(old));
+  check('no readable date is a problem, not a pass', (await report('<!-- hub-weekly-report -->')).state === 'stopped');
+  for (const [what, b] of [['no report yet', null], ["the old workflow's report", 'Generated: 2026-08-13T12:38:45.323Z · Window: last 7 days']]) {
+    const r = await report(b);
+    check(`${what} is waited for, not a problem`, r.state === 'not-started' && !hubReportIsAProblem(r));
+  }
+  const down = await checkHubReport({ issues: { listForRepo: async () => { throw new Error('502'); } } }, 'o', 'r', { now: NOW });
+  check('a failed read is a problem', down.state === 'unknown' && hubReportIsAProblem(down) && down.text.includes('502'));
+}
+
+function testRunActionlintCrashIsNotClean() {
+  console.log('runActionlint: a crash that names no file is a finding on every file, not clean');
+  const dir = makeWorkflowsDir({ 'a.yml': 'on: push', 'b.yml': 'on: push' });
+  const results = runActionlint(dir, { execFn: () => { throw Object.assign(new Error('exit 2'), { status: 2, stderr: 'panic: runtime error' }); } });
+  rmSync(dir, { recursive: true, force: true });
+  check('both files are flagged, with the reason', ['a.yml', 'b.yml'].every((f) => /without naming a file: panic/.test(results[f][0])));
 }
 
 // --- buildWatchdogReport -----------------------------------------------------
 
 function testReportShowsAllCleanWhenNothingFailed() {
   console.log('buildWatchdogReport reports both sections clean when there is nothing to flag');
-  const body = buildWatchdogReport({ yamlFindings: { 'a.yml': [] }, runFindings: [], checkedAt: '2026-01-01T00:00:00.000Z' });
+  const body = buildWatchdogReport({ yamlFindings: { 'a.yml': [] }, runFindings: [], hubReport: { state: 'ok', text: 'It came.' }, checkedAt: '2026-01-01T00:00:00.000Z' });
   check('yaml section says clean', body.includes('Every `.github/workflows/*.yml` file is valid'));
   check('run section says clean', body.includes("Every scheduled workflow has run on time"));
 }
@@ -227,10 +261,12 @@ function testReportListsBothKindsOfFindingWhenPresent() {
   const body = buildWatchdogReport({
     yamlFindings: { 'bad.yml': ['bad.yml:1: some error'], 'good.yml': [] },
     runFindings: [{ file: 'sched.yml', issue: "last scheduled run concluded 'failure'" }],
+    hubReport: { state: 'stopped', text: 'It stopped.' },
     checkedAt: '2026-01-01T00:00:00.000Z'
   });
   check('names the bad yaml file', body.includes('bad.yml') && body.includes('some error'));
   check('does not mention the clean file as a finding', !body.includes('good.yml'));
+  check('shows the hub report has stopped', body.includes('❌ It stopped.'));
   check('names the failed scheduled run', body.includes('sched.yml') && body.includes('failure'));
 }
 
@@ -277,6 +313,8 @@ async function main() {
   await testFlagsAScheduledWorkflowWithNoRunHistoryAtAll();
   testScheduleGapIsReadFromTheCronLine();
   await testFlagsAScheduledWorkflowThatStoppedRunning();
+  await testHubReport();
+  testRunActionlintCrashIsNotClean();
   testReportShowsAllCleanWhenNothingFailed();
   testReportListsBothKindsOfFindingWhenPresent();
   await testCreatesTheIssueWhenNoneExistsYet();

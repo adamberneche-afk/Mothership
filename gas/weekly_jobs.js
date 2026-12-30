@@ -6,7 +6,7 @@
 //
 //   publishWeeklyHealthReport (Mondays): one pinned issue on the hub repo,
 //     updated in place, with each spoke's issues filed and decisions logged
-//     over the last 7 days.
+//     over the last 7 days, and whether its scheduled workflows still run.
 //   collectIssueFeedback (Saturdays): copies a thumbs-down on a hub-filed
 //     issue onto its ai_decision_log.json entry, where recursive_learning.js
 //     reads it.
@@ -26,6 +26,9 @@
 
 const HEALTH_REPORT_ISSUE_LABEL = 'mothership-health-report';
 const HEALTH_REPORT_ISSUE_TITLE = 'Mothership Health Report';
+// In every report this file writes. scripts/watchdog.js looks for it, to tell
+// these from the reports made before the hub ran its own weekly jobs.
+const HEALTH_REPORT_MARKER = '<!-- hub-weekly-report -->';
 const HEALTH_REPORT_WINDOW_DAYS = 7;
 const DECISION_LOG_ARCHIVE_PATH = 'ai_decision_log_archive.json';
 const DECISION_LOG_RETENTION_DAYS = 90;
@@ -79,7 +82,56 @@ function describeSpokeActivity_(total, byOutcome) {
   return 'active, no real findings this window';
 }
 
-function buildSpokeHealth_(github, base64Decode, { owner, repo }, windowStart) {
+// One spoke's scheduled workflows: how many there are, and each one that
+// isn't running as it should. A repo without a workflows folder has none.
+function checkSpokeSchedules_(github, base64Decode, { owner, repo }, now) {
+  let files;
+  try {
+    files = github.repos.getContent({ owner, repo, path: '.github/workflows' }).data;
+  } catch (e) {
+    if (e && e.status === 404) return { count: 0, found: [], hasWatchdog: false };
+    throw e;
+  }
+  const found = [];
+  let count = 0;
+  let hasWatchdog = false;
+  files.map((f) => f.name).filter((name) => /\.ya?ml$/.test(name)).forEach((name) => {
+    const path = `.github/workflows/${name}`;
+    const content = base64Decode(github.repos.getContent({ owner, repo, path }).data.content);
+    if (!hasScheduleTrigger_(content)) return;
+    count++;
+    if (/^watchdog\./.test(name)) hasWatchdog = true;
+    const run = github.actions.listWorkflowRuns({ owner, repo, workflow_id: name, event: 'schedule', per_page: 1 }).data.workflow_runs[0] || null;
+    let verdict = judgeScheduledWorkflow_(content, run, now);
+    if (verdict.state === 'stopped') {
+      const commit = github.repos.listCommits({ owner, repo, path, per_page: 1 }).data[0];
+      const workflow = github.actions.getWorkflow({ owner, repo, workflow_id: name }).data;
+      verdict = judgeScheduledWorkflow_(content, run, now, { changedAt: commit && commit.commit.committer.date, workflowState: workflow.state });
+    }
+    if (verdict.state !== 'ok') found.push({ name, state: verdict.state, text: verdict.text });
+  });
+  return { count, found, hasWatchdog };
+}
+
+// A failed check is shown as one, beside the numbers that could be read.
+function trySpokeSchedules_(github, base64Decode, spoke, now) {
+  try {
+    return checkSpokeSchedules_(github, base64Decode, spoke, now);
+  } catch (e) {
+    return { error: `could not check its scheduled jobs: ${e.message}` };
+  }
+}
+
+function describeSchedules_(s) {
+  if (s.error) return s.error;
+  if (!s.count) return 'none';
+  const notes = s.found.map((f) => (f.state === 'stopped' ? `**${f.name} ${f.text}**` : `${f.name}: ${f.text}`));
+  if (!s.hasWatchdog) notes.push('no watchdog');
+  const running = `${s.count - s.found.length} of ${s.count} running and passing`;
+  return [running, ...notes].join('<br>');
+}
+
+function buildSpokeHealth_(github, base64Decode, { owner, repo }, windowStart, now) {
   const issuesFiled = countHubIssuesSince_(github, owner, repo, windowStart);
   const { entries } = readJsonArrayLog_(github, base64Decode, owner, repo, DECISION_LOG_PATH);
   const recent = entries.filter((e) => e && e.timestamp && new Date(e.timestamp) >= windowStart);
@@ -94,28 +146,29 @@ function buildSpokeHealth_(github, base64Decode, { owner, repo }, windowStart) {
     entriesInWindow: total,
     byOutcome,
     skipRate: total > 0 ? 1 - (byOutcome.created || 0) / total : null,
-    capabilityStatus: describeSpokeActivity_(total, byOutcome)
+    capabilityStatus: describeSpokeActivity_(total, byOutcome),
+    schedules: trySpokeSchedules_(github, base64Decode, { owner, repo }, now)
   };
 }
 
 function renderHealthReport_({ generatedAt, windowDays, spokes }) {
   const lines = [
     `# ${HEALTH_REPORT_ISSUE_TITLE}`, '',
-    `Generated: ${generatedAt} · Window: last ${windowDays} days`, ''
+    `Generated: ${generatedAt} · Window: last ${windowDays} days`, HEALTH_REPORT_MARKER, ''
   ];
   if (spokes.length === 0) {
     lines.push('_No spokes registered in `spokes.json` yet - nothing to report on._');
     return lines.join('\n');
   }
-  lines.push('| Spoke | Issues Filed | Decisions Logged | Skip Rate | Status |', '|---|---|---|---|---|');
+  lines.push('| Spoke | Issues Filed | Decisions Logged | Skip Rate | Status | Scheduled jobs |', '|---|---|---|---|---|---|');
   spokes.forEach((s) => {
     const name = `${s.owner}/${s.repo}`;
     if (s.error || s.inactive) {
-      lines.push(`| ${name} | - | - | - | ${s.error ? `error: ${s.error}` : `${s.inactive} (not checked)`} |`);
+      lines.push(`| ${name} | - | - | - | ${s.error ? `error: ${s.error}` : `${s.inactive} (not checked)`} | - |`);
       return;
     }
     const skipRate = s.skipRate === null ? 'n/a' : `${Math.round(s.skipRate * 100)}%`;
-    lines.push(`| ${name} | ${s.issuesFiled} | ${s.entriesInWindow} | ${skipRate} | ${s.capabilityStatus} |`);
+    lines.push(`| ${name} | ${s.issuesFiled} | ${s.entriesInWindow} | ${skipRate} | ${s.capabilityStatus} | ${describeSchedules_(s.schedules)} |`);
   });
   lines.push('', '<details><summary>Outcome breakdown per spoke</summary>', '');
   spokes.filter((s) => !s.error && !s.inactive)
@@ -147,10 +200,18 @@ function publishHealthReport_(hubGithub, hubOwner, hubRepo, body) {
 function runHealthReport_(deps) {
   const { hubGithub, base64Decode, config = {}, now = new Date() } = deps;
   const windowStart = new Date(now.getTime() - HEALTH_REPORT_WINDOW_DAYS * 24 * 60 * 60 * 1000);
-  const results = forEachActiveSpoke_(deps, (github, spoke) => buildSpokeHealth_(github, base64Decode, spoke, windowStart));
+  const results = forEachActiveSpoke_(deps, (github, spoke) => buildSpokeHealth_(github, base64Decode, spoke, windowStart, now));
   const body = renderHealthReport_({ generatedAt: now.toISOString(), windowDays: HEALTH_REPORT_WINDOW_DAYS, spokes: results });
   const published = publishHealthReport_(hubGithub, config.hubOwner || DEFAULT_HUB_OWNER, config.hubRepo || DEFAULT_HUB_REPO, body);
-  return { published, results };
+  // The issue is edited in place, which notifies nobody, so a workflow that
+  // has stopped also fails this run. One that ran and failed only shows in
+  // the report: GitHub has already emailed about it.
+  const problems = [];
+  results.filter((r) => r.schedules).forEach(({ owner, repo, schedules }) => {
+    if (schedules.error) problems.push({ owner, repo, error: schedules.error });
+    else schedules.found.filter((f) => f.state === 'stopped').forEach((f) => problems.push({ owner, repo, error: `${f.name} ${f.text}` }));
+  });
+  return { published, results: results.concat(problems) };
 }
 
 // --- Rewriting a decision log --------------------------------------------
