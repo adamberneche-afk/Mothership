@@ -1,6 +1,6 @@
 # Session Handoff — 2026-09-06
 
-*Last updated 2026-12-29, night (Drive Mothership's guardrails are merged, and the notebooks can be built). Every document was checked against the code earlier that day. "Start here" step 1 changed: the hub is moving to a new account, so read that step before deploying. The dated update notes below are cumulative — read them in order; the original 09-06 body is kept as the record of what prompted all of it, not as current status.*
+*Last updated 2026-12-30 (the Vercel project is deleted; the last update note has what is left to revoke). Every document was checked against the code earlier that day. "Start here" step 1 changed: the hub is moving to a new account, so read that step before deploying. The dated update notes below are cumulative — read them in order; the original 09-06 body is kept as the record of what prompted all of it, not as current status.*
 
 Written for whoever (human or a fresh Claude Code session) picks this up next. Read the "Start here" section first — everything else is context for *why*, not things to do before that.
 
@@ -119,6 +119,11 @@ Written for whoever (human or a fresh Claude Code session) picks this up next. R
 > - **`npm run notebooks` builds a context and a codebase notebook** for NotebookLM ([`notebooks/README.md`](./notebooks/README.md)). Uploading is by hand until the hub publishes them (item 41).
 > - **Still open with the owner:** the first template, who uses it first, and the date of the IT meeting. Offered, not started: a clickable mock-up of the workbench, and a one-page brief for district IT.
 
+> **Update (2026-12-30): the Vercel hub was live all along, and is now deleted.** This file, README and the 2026-09-21 decision all said nothing was deployed there. GitHub lists 1,516 production deployments from 2026-03-24 to 2026-12-29 (none from April to July), most of them set off by the hub's own log commits.
+> - **The owner deleted the project** (`ai-cto-hub`) on 2026-12-29, confirmed through Vercel's API. Nothing in our repos depended on it.
+> - **It held two real keys:** a `GLOBAL_GITHUB_TOKEN` and an `AI_API_KEY`, both stored 2026-03-23. Deleting the project doesn't cancel them. **Owner: revoke both where they were issued, if not done yet.** Not confirmed here.
+> - **`setup_spoke.py` no longer suggests an address,** because anyone can now claim `ai-cto-hub.vercel.app`.
+
 ---
 
 ## Start here: manual steps only the repo owner can do
@@ -152,7 +157,7 @@ Nothing below is a technical blocker — all of it is code that is merged and wa
    - `TOKEN_ENCRYPTION_KEY` is already set in Render. **Back it up** — lose it and every stored OAuth token becomes undecryptable.
    - Caveat worth a decision: free Render web services spin down after ~15 min without HTTP traffic. The job worker runs in-process, so on the free plan it stops whenever the service sleeps. Continuous operation means the Starter plan, not a code change.
 
-**3. ✅ Decided (2026-09-21): Vercel stays optional, not deployed.** The repo owner's answer, direct: keep Vercel available as a deployment target in principle, but don't actually deploy into it until there's a concrete reason to expand the account's surface area. Nothing to action right now — this is a "don't" decision, not a "do" one.
+**3. ✅ Decided (2026-09-21): Vercel stays optional, not deployed.** The repo owner's answer, direct: keep Vercel available as a deployment target in principle, but don't actually deploy into it until there's a concrete reason to expand the account's surface area. Nothing to action right now — this is a "don't" decision, not a "do" one. **Correction (2026-12-30):** it was being deployed at the time, by pushes to `main`. The project is now deleted, so this decision holds.
    - **What this resolves:** PR #33 ("Real deployment pipeline," its Phase 3 — Vercel CD) is not getting merged or acted on. It stays open on GitHub as the record of this option, in case a future need for Vercel ever materializes — not because it's mergeable as-is or queued as a task. It is still 17+ commits behind `main` and conflicting; nobody should try to land it without re-scoping it against whatever `main` looks like at that point.
    - **What this does NOT resolve:** whether PR #33's other four phases (health endpoints, smoke-test/failure-alerting infra, its independently-useful Apps Script CD half — Phase 4, and the installer/CI resync in Phase 5) are still worth extracting on their own, now that `main` already has its own heartbeat-failure-alerting fixes (PR #45) and a live Apps Script hub. That's a separate, still-open question nobody has asked yet — don't assume it's covered by this decision.
 

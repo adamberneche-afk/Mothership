@@ -57,9 +57,9 @@ The review logic, as a Vercel serverless function. Our hub runs its Apps Script 
 
 ### On-Demand Live Review (`.claude/skills/mothership-live-review/`)
 
-**Update (2026-09-18):** the Apps Script backend has been deployed (see "Alternative: Deploy Without Vercel" below) - the paragraph below describing "never run for real end-to-end" no longer applies to that path, kept here as the historical reason this skill was built. This skill still has its own, different value even with a live backend: it never needs `AI_API_KEY`/`AI_BASE_URL` (never set, on either path) or a human-built Workspace Flow, and it can review a spoke on demand, in-session, without waiting on that spoke's own schedule or a Flow to answer a queued row.
+**Update (2026-09-18):** the Apps Script backend has been deployed (see "Alternative: Deploy Without Vercel" below) - the paragraph below describing "never run for real end-to-end" no longer applies to that path, kept here as the historical reason this skill was built. This skill still has its own, different value even with a live backend: it never needs `AI_API_KEY`/`AI_BASE_URL` or a human-built Workspace Flow, and it can review a spoke on demand, in-session, without waiting on that spoke's own schedule or a Flow to answer a queued row.
 
-Historical context (accurate as of writing, before the update above): the Autonomous Agent above had never run for real end-to-end - it needed a deployed backend (Vercel or Apps Script, neither ever actually live) *and* a configured `AI_API_KEY`/`AI_BASE_URL` (never set). This skill sidesteps both without touching either deployment path: instead of the handler calling out to an external AI API, the Claude session invoking the skill *is* the AI step, directly, reusing every other rail above (decision-log dedup, dry-run default, rate cap, decision logging) exactly as designed - same schema, same fetch order, just with the "call an external `/chat/completions` endpoint" step replaced by real reasoning performed in-session.
+Historical context (corrected 2026-12-30): when this skill was built, we believed no backend was deployed and no AI key was set. In fact a Vercel project had published this repo since 2026-03-24, with both set. It was deleted on 2026-12-29. This skill sidesteps both without touching either deployment path: instead of the handler calling out to an external AI API, the Claude session invoking the skill *is* the AI step, directly, reusing every other rail above (decision-log dedup, dry-run default, rate cap, decision logging) exactly as designed - same schema, same fetch order, just with the "call an external `/chat/completions` endpoint" step replaced by real reasoning performed in-session.
 
 Deliberately **on-demand only, no schedule** - this project's worst incident (the ~1,974-issue hallucination spree) and its second-worst (`thinkos-server`/`tais` spamming 100+/135+ failed scheduled runs on an unset secret) were both consequences of *unattended, scheduled* automation; wiring this into a cron/Routine is a distinct, separate decision, not implied by building it. It also **never files a real issue on its own** - a finding is always reported as a dry-run "would create," and actually calling `issues.create` requires a separate, explicit go-ahead per finding.
 
@@ -222,7 +222,7 @@ python3 scripts/sync-installer-copies.py --self-test
 
 ### 1. Deploy to Vercel
 - Push this repository to GitHub
-- Import the project into Vercel
+- Import the project into Vercel. **From then on Vercel publishes pushes to `main` by itself**, until you disconnect the repository or delete the project
 - Vercel will automatically detect and deploy the `api/` folder as a serverless function
 
 ### 2. Configure Environment Variables in Vercel

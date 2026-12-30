@@ -6,11 +6,6 @@ import base64
 from urllib import request, parse, error
 
 # --- CONFIGURATION ---
-# This hub's real deployed URL. The generated workflow no longer bakes this
-# directly into the curl command (see the call-hub.yml content below) - it's
-# only used here to tell the operator what value to set as the VERCEL_URL
-# secret, and as the default if nothing else is provided.
-DEFAULT_HUB_URL = "https://ai-cto-hub.vercel.app"
 GITHUB_API_URL = "https://api.github.com"
 
 def _github_api_request(url, token=None):
@@ -65,7 +60,8 @@ def _extract_hub_url_from_workflow(workflow_content):
 def setup_spoke(hub_url=None, source_spoke=None, token=None):
     print("Initializing Spoke Repository...")
 
-    # Determine hub URL: 1) explicit arg, 2) from source spoke, 3) input, 4) default.
+    # Determine hub URL: 1) explicit arg, 2) from source spoke, 3) input. There
+    # is no default: whoever owns a guessed address would get the spoke's calls.
     # This value is never baked into the generated workflow - it's only used
     # below to tell the operator what to set as the VERCEL_URL secret.
     if hub_url is None and source_spoke is not None:
@@ -81,7 +77,7 @@ def setup_spoke(hub_url=None, source_spoke=None, token=None):
                     hub_url = extracted_url
                     print(f"Using hub URL from source spoke {source_spoke}: {hub_url}")
                 else:
-                    print(f"Could not extract hub URL from workflow in {source_spoke} (it may already use the VERCEL_URL secret) - falling back to the default.")
+                    print(f"Could not extract hub URL from workflow in {source_spoke} (it may already use the VERCEL_URL secret).")
             else:
                 print(f"Could not fetch workflow from {source_spoke}")
         else:
@@ -89,10 +85,10 @@ def setup_spoke(hub_url=None, source_spoke=None, token=None):
 
     if hub_url is None:
         try:
-            hub_url = input(f"Enter Hub Vercel URL [{DEFAULT_HUB_URL}]: ") or DEFAULT_HUB_URL
+            hub_url = input("Enter your Vercel hub's URL (leave empty if you don't have one): ").strip() or None
         except EOFError:
             # Handle non-interactive environments
-            hub_url = DEFAULT_HUB_URL
+            hub_url = None
 
     files = [
         {
@@ -186,7 +182,7 @@ jobs:
     print("FINAL STEPS:")
     print("1. Commit and push these files to your GitHub repository.")
     print("2. In GitHub, go to Settings > Secrets and variables > Actions and add:")
-    print(f"   - VERCEL_URL: {hub_url}")
+    print(f"   - VERCEL_URL: {hub_url or 'the address of your Vercel hub (none was given)'}")
     print("   - VERCEL_BYPASS_TOKEN: only needed if the hub's Vercel deployment")
     print("     has Deployment Protection enabled (a 'Protection Bypass for")
     print("     Automation' secret from the Vercel dashboard).")
