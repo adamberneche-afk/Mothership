@@ -2030,5 +2030,13 @@
     "outcome": "no_findings",
     "issueUrl": null,
     "summary": null
+  },
+  {
+    "timestamp": "2027-01-01T00:28:49.755Z",
+    "mode": "debug",
+    "commitSha": "2dba733ad770b28ac1b46a761f0e4c8e686ebbf5",
+    "outcome": "no_findings",
+    "issueUrl": null,
+    "summary": null
   }
 ]
