@@ -22,7 +22,8 @@ import { fileURLToPath } from 'node:url';
 import { isMainModule } from './install-hub-triggers.mjs';
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-export const DOC_CAP = 1000000; // characters a Google Doc holds, for when these are published as Docs
+export const DOC_CAP = 1000000; // characters a Google Doc holds; notebook-publish.mjs writes these as Docs
+const ZIP_NOTE = /^\.[\w-]+-zip\.json$/;
 
 const git = (root, ...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 1 << 26, stdio: ['ignore', 'pipe', 'ignore'] });
 
@@ -48,7 +49,13 @@ function walk(root, ignored = ignoredBy(root), dir = '') {
 /** A repo's files, and the commit they came from as far as this copy can tell. */
 export function readRepo(root) {
   const read = (p) => readFileSync(join(root, p), 'utf8').replace(/\r\n/g, '\n').trimEnd();
-  if (!existsSync(join(root, '.git'))) return { paths: walk(root).sort(), version: 'a downloaded ZIP, which does not say its commit', read };
+  if (!existsSync(join(root, '.git'))) {
+    const paths = walk(root).sort();
+    // drive-mothership's deploy tool leaves this note in what it unpacks.
+    const note = paths.find((p) => ZIP_NOTE.test(p));
+    const version = note ? `commit ${JSON.parse(read(note)).commit.slice(0, 7)}, from a downloaded ZIP` : 'a downloaded ZIP, which does not say its commit';
+    return { paths: paths.filter((p) => p !== note), version, read };
+  }
   const [sha, date] = git(root, 'log', '-1', '--format=%h %cs').trim().split(' ');
   const changed = git(root, 'status', '--porcelain').trim() ? ', with changes not committed yet' : '';
   return { paths: git(root, 'ls-files', '-z').split('\0').filter(Boolean).sort(), version: `commit ${sha} of ${date}${changed}`, read };

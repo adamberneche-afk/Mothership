@@ -15,6 +15,8 @@ on:
       - 'scripts/dev-test-deploy-drift.mjs'
       - 'scripts/notebooks.mjs'
       - 'scripts/dev-test-notebooks.mjs'
+      - 'scripts/notebook-publish.mjs'
+      - 'scripts/dev-test-notebook-publish.mjs'
       - '.github/notebook.json'
       - 'gas/**'
       - 'package-lock.json'
@@ -47,3 +49,4 @@ jobs:
           node scripts/dev-test-smoke-test.mjs
           node scripts/dev-test-deploy-drift.mjs
           node scripts/dev-test-notebooks.mjs
+          node scripts/dev-test-notebook-publish.mjs

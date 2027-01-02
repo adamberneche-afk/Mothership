@@ -232,7 +232,7 @@ Student data would also need KOS's kind of field-by-field record, a rule for how
 ## Owner steps, in order
 
 1. ~~Create the `drive-mothership` repo.~~ Done 2026-12-29: private, and Claude's GitHub App can reach it.
-2. From 2027-01-04: download a fresh ZIP, push step 0 with that repo's deploy tool and run its five checks in the KOS account. Its `step0` folder has the steps.
+2. From 2027-01-04: download a fresh ZIP of `drive-mothership` and one of this repo, push step 0 with `drive-mothership`'s deploy tool and run its five checks in the KOS account. Its `step0` folder has the steps. The same push writes both notebooks' Docs: add each to its notebook once ([`notebooks/README.md`](./notebooks/README.md)).
 
 ## Decisions still open
 
