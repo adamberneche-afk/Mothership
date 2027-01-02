@@ -155,6 +155,13 @@ Written for whoever (human or a fresh Claude Code session) picks this up next. R
 
 Nothing below is a technical blocker — all of it is code that is merged and waiting on a credential or a console click.
 
+**Dates to keep:**
+
+| Date | What starts |
+|---|---|
+| 2027-01-04 | Pushing to the school account: KOS, then Drive Mothership's step 0 ([`DRIVE_MOTHERSHIP_DESIGN.md`](./DRIVE_MOTHERSHIP_DESIGN.md), "Owner steps, in order") |
+| **2027-01-29** | The filing map and its sentinel, from step 2 of [`FILING_MAP_DESIGN.md`](./FILING_MAP_DESIGN.md) (item 48). KOS's operator queue has it too, as `start-filing-map`, so the daily primer names it |
+
 **1. Move the hub, or deploy it where it is.** The owner chose to move it (2026-12-24): follow "Owner steps, in order" in [`NOTEBOOK_PILOT_DESIGN.md`](./NOTEBOOK_PILOT_DESIGN.md), and **revoke the old hub's GitHub token now**. That stops the old hub, so reviews pause until the new one runs. The steps below are for deploying to the old account, if the move is dropped or delayed.
 
 **The old-account deploy (2026-12-23).** One run covers #95, #98, #101 and the review-loop fix (item 36), and #85 if it isn't live yet. None of it has been tested on the live hub.
