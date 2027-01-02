@@ -275,7 +275,7 @@ Nothing to set up here: all four run inside the Apps Script hub below, whose dep
 >
 > **Planned (2026-12-29):** a second, separate hub inside the school's Google domain, for making small apps there with AI help. See [`DRIVE_MOTHERSHIP_DESIGN.md`](./DRIVE_MOTHERSHIP_DESIGN.md).
 >
-> **Proposed (2027-01-02):** one filing map for every app's files in Drive, and a job that keeps it. See [`FILING_MAP_DESIGN.md`](./FILING_MAP_DESIGN.md).
+> **Planned (2027-01-02, building from 2027-01-29):** one filing map for every app's files in Drive, and a job that keeps it. See [`FILING_MAP_DESIGN.md`](./FILING_MAP_DESIGN.md).
 
 Everything in steps 1-2 above (the two AI-calling endpoints and their config) can run on Google Apps Script instead of Vercel, using the `gas/` directory instead of `api/`. The two most common reasons to prefer this: you don't have (or don't want) a Vercel account, or your Vercel deployment sits behind Deployment Protection and you can't get a bypass token - Apps Script Web Apps have no equivalent forced auth wall, so there's nothing to bypass.
 
