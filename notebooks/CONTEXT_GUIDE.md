@@ -35,7 +35,7 @@ This notebook explains what Mothership is for, how it works, and where it is goi
 |---|---|
 | Why this exists, and the rules for every repo | MOTHERSHIP_CONTEXT_02_PURPOSE |
 | How a review happens, and which checks a repo must run | MOTHERSHIP_CONTEXT_03_SYSTEM |
-| The school workbench, its limits and its guardrails | MOTHERSHIP_CONTEXT_04_DRIVE_MOTHERSHIP |
+| The school workbench, its limits and its guardrails, and where each app's files belong in Drive | MOTHERSHIP_CONTEXT_04_DRIVE_MOTHERSHIP |
 | What is live, what is next, and what only the owner can do | MOTHERSHIP_CONTEXT_05_DIRECTION |
 | Past failures and what each one taught | MOTHERSHIP_CONTEXT_06_HISTORY |
 

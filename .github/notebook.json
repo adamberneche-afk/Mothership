@@ -18,8 +18,8 @@
         },
         {
           "name": "MOTHERSHIP_CONTEXT_04_DRIVE_MOTHERSHIP",
-          "about": "The workbench for the school's Google domain: its design, its repo and its first test",
-          "match": ["^DRIVE_MOTHERSHIP_DESIGN\\.md$", "^drive-mothership/README\\.md$", "^drive-mothership/step0/README\\.md$"]
+          "about": "The workbench for the school's Google domain: its design, its repo and its first test, and the plan for keeping every app's files in order in Drive",
+          "match": ["^DRIVE_MOTHERSHIP_DESIGN\\.md$", "^FILING_MAP_DESIGN\\.md$", "^drive-mothership/README\\.md$", "^drive-mothership/step0/README\\.md$"]
         },
         {
           "name": "MOTHERSHIP_CONTEXT_05_DIRECTION",
