@@ -183,9 +183,9 @@ No backend of its own: `manifest.json`/`sw.js` make it installable (add-to-home-
 
 **Hub Health:** a second panel, above the per-spoke one, answering a different question - not "are the spokes okay," but "is the swarm's own machinery actually running." Reads this repo's own Actions run history for its two scheduled workflows (`watchdog`, `codeql` - `ci.yml` is left out on purpose, it's a PR/push code-quality gate, not a scheduled operational signal) via the same unauthenticated `api.github.com` access as everything else here, with the same caching/offline-fallback treatment. Statuses: `healthy` (last run succeeded), `failing` (completed with any other outcome), `never run`, `in progress`, plus the same `rate-limited`/`couldn't load`/`timed out` states the spoke panel already has - worst-first, same as the spoke table.
 
-### Notebooks (`scripts/notebooks.mjs`)
+### Notebooks (`scripts/notebooks.mjs`, `scripts/notebook-publish.mjs`)
 
-`npm run notebooks` writes this repo, and `drive-mothership` when its folder is beside this one, as sources for two NotebookLM notebooks. The context notebook answers why and what next; the codebase notebook answers how something works and where it is. Uploading them is by hand for now. [`notebooks/README.md`](./notebooks/README.md) has the steps, and `.github/notebook.json` says which file goes where.
+`npm run notebooks` writes this repo, and `drive-mothership` when its folder is beside this one, as sources for two NotebookLM notebooks. The context notebook answers why and what next; the codebase notebook answers how something works and where it is. `scripts/notebook-publish.mjs` writes them into Google Docs that the notebooks read; the owner runs it through `drive-mothership`'s deploy tool. [`notebooks/README.md`](./notebooks/README.md) has the steps, and `.github/notebook.json` says which file goes where.
 
 ### Pre-Flight Doctor Check (`scripts/doctor.js`)
 

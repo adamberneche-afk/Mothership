@@ -1,6 +1,6 @@
 # Design: the hub's new home, and a notebook that keeps itself current
 
-**Status: proposed 2026-12-24; changed 2026-12-29 to use a Workspace Studio Flow instead of a Gemini API key.** The hub has not moved, and nothing publishes by itself yet. **Since 2026-12-29 the notebooks' text can be built and uploaded by hand** (`npm run notebooks`, [`notebooks/README.md`](./notebooks/README.md)); Part 2 is what makes it follow each merge.
+**Status: proposed 2026-12-24; changed 2026-12-29 to use a Workspace Studio Flow instead of a Gemini API key.** The hub has not moved, and nothing publishes by itself yet. **Since 2027-01-02 the notebooks' Docs can be written from the owner's computer,** with each push of `drive-mothership` or on their own ([`notebooks/README.md`](./notebooks/README.md)); Part 2 is what makes them follow each merge. If the hub takes over, it publishes from its own account, so stop the computer's copy then: two publishers for one notebook would fight.
 
 The owner asked for two things:
 
