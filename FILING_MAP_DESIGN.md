@@ -1,6 +1,6 @@
 # Design: one filing map for Drive, and a sentinel that keeps it
 
-**Status, 2027-01-02: proposed. Nothing is built, and nothing in Drive or KOS has changed.** Google can't be pushed to before 2027-01-04.
+**Status, 2027-01-02: the owner approved the home folders and ended the hold on automated Drive upkeep. Building the map and the sentinel starts on 2027-01-29,** because KOS takes no new features before then (its decision D36). Step 1, a repair, is [KOS #951](https://github.com/adamberneche-afk/kos/pull/951). Nothing is live yet, and nothing in Drive has moved.
 
 Each new app brings its own folders and files to the owner's Drive. The owner had an answer before there were many apps: a naming convention says where a file belongs, a job puts it there, and the code opens files by ID, so moving one breaks nothing. This design finishes that idea and extends it to every app.
 
@@ -11,7 +11,7 @@ Each new app brings its own folders and files to the owner's Drive. The owner ha
 | The naming convention, SMP-001: `CE-TAG: Title vX.X` | A Doc in Drive, and the tag table in [KOS's schema reference](https://github.com/adamberneche-afk/kos/blob/main/kos-personal/SCHEMA_REFERENCE.md) | In use in kos-personal only |
 | The Semantic Sweeper, and a second job for `CE:` and `KOS:` Docs | [KOS's governance file](https://github.com/adamberneche-afk/kos/blob/main/kos-personal/6_Governance.gs), both set to run hourly | Files new arrivals once. Doesn't heal |
 | Folder IDs in settings, with a search by name only for one that stopped working | [KOS's setup file](https://github.com/adamberneche-afk/kos/blob/main/kos-personal/1_Config_And_Deploy.gs) | Works. The search runs when setup is run, not by itself |
-| The Drive Steward: a register of every file by ID, which proposes moves and earns trust | [KOS's archive](https://github.com/adamberneche-afk/kos/blob/main/archive/2026-27-Q2/meta/drive-steward-deploy/README.md) | Written, parked 2026-11-01, never run |
+| The Drive Steward: a register of every file by ID, which proposes moves and earns trust | [KOS's archive](https://github.com/adamberneche-afk/kos/blob/main/archive/2026-27-Q2/meta/drive-steward-deploy/README.md) | Written, parked 2026-11-01, archived 2026-12-28, never run. This design replaces it |
 
 **What is missing,** from reading the code and Drive on 2027-01-02:
 
@@ -113,7 +113,7 @@ The label is Google's private kind, which other apps can't read. The KOS sentine
 
 | Step | Where | Done when |
 |---|---|---|
-| 1. Narrow the catch-all and test the sweeper | KOS | A file named "KOS something" stays where it is |
+| 1. Narrow the catch-all and test the sweeper. **Written 2027-01-02** (KOS #951) | KOS | A file named "KOS something" stays where it is |
 | 2. The map, with a check that every file KOS makes has a row | KOS | Making a file with no row fails CI |
 | 3. The sentinel in Report, beside both jobs | KOS | Two weeks of reports with no wrong proposal |
 | 4. Homes, and no more falling back to the top of My Drive | KOS | Each app's new files land in its home |
@@ -122,9 +122,9 @@ The label is Google's private kind, which other apps can't read. The KOS sentine
 | 7. Its own home and check | `drive-mothership` | Built with step 2 of its first version |
 | 8. The rule becomes a Portfolio Standard | Here | After step 3 has shown that it works |
 
-Step 1 is small and stands alone. **KOS's own rules apply:** one pull request for each change, and SMP-001 is a registered convention, so changing it (dropping the stamp, adding app homes) goes through KOS's SMP review first. Argoloth changes nothing.
+**Steps 2 to 6 start on 2027-01-29.** Step 1 went ahead because D36 allows repairs. **KOS's own rules apply:** one pull request for each change, and SMP-001 is a registered convention, so changing it (dropping the stamp, adding app homes) goes through KOS's SMP review first. Argoloth changes nothing.
 
-**This takes up part of what was put on hold.** On 2026-11-21 the owner held automated Drive maintenance until CAS and KOS were ready for a second user. Steps 1 to 3 move nothing that isn't moved today. Steps 4 to 6 are the part that hold was about.
+**What came before.** On 2026-11-21 the owner held automated Drive maintenance until CAS and KOS were ready for a second user. On 2026-12-28 the old cleanup tools were archived (D34), to come back only if the Drive needed automatic upkeep. On 2027-01-02 the owner ended the hold. KOS's plan records it as D39. The old tools stay archived.
 
 ## Not known yet
 
@@ -133,11 +133,12 @@ Step 1 is small and stands alone. **KOS's own rules apply:** one pull request fo
 - **Whether Drive Mothership can still open its file after a person moves it.** It should, since its permission goes by file. It is worth trying by hand when step 0 runs.
 - **Google's rule on sharing and moves** comes from a search summary of its documentation. The pages couldn't be opened from a cloud session. Test it with a blank file before step 6.
 
-## Decisions for the owner
+## Decisions
 
-| Question | Suggested |
+| Question | Where it stands |
 |---|---|
-| Are the homes and their names right? | Yes, as above. Names can change later without breaking anything |
-| One top folder holding every home? | No. It adds a level, and moving CAS's student folders under it risks their sharing |
-| Does the hold from November still stand? | Lift it for steps 1 to 3 now. Decide on 4 to 6 after two weeks of reports |
-| Should a file moved twice by hand be left alone? | Yes. Otherwise the sentinel and a person fight over it |
+| Are the homes and their names right? | **Approved by the owner, 2027-01-02,** as in "The map". Names can change later without breaking anything |
+| Does the hold from November still stand? | **Ended by the owner, 2027-01-02** |
+| When does the building start? | **2027-01-29 (the owner, 2027-01-02)** |
+| One top folder holding every home? | Suggested: no. It adds a level, and moving CAS's student folders under it risks their sharing |
+| Should a file moved twice by hand be left alone? | Suggested: yes. Otherwise the sentinel and a person fight over it. To settle before step 3 |
