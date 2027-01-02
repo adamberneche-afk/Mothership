@@ -37,7 +37,7 @@ Spokes                       what people make with it, inside the domain
 - **A copied file brings its script, but never the fixes.** KOS records this as a known gap: a push changes the master, not the copies already made.
 - **Students can't run Apps Script in this domain.** They can open a web page that runs as someone else, which is how KOS's Student Dashboard works.
 
-So a spoke is a folder in Drive Mothership's Drive:
+So a spoke is a folder in Drive Mothership's Drive. Where that folder lives and how it is found again is in [`FILING_MAP_DESIGN.md`](./FILING_MAP_DESIGN.md) (proposed).
 
 | In the folder | What it is |
 |---|---|
